@@ -91,8 +91,45 @@ try{
   }
   await until("S.phase==='play'");assert.ok(canvasClicks>=4);await viewport(1440,960);
   await screenshot('game-desktop');
-  // Use real actions for the first roll and any robber event, then verify trade response.
-  await run("act({type:'roll'})");await until('S.rolled');
+  // 本人掷骰：先在屏幕中央滚动，再落定、回弹并飞回原骰子区域。
+  await run("act({type:'roll'})");
+  await until("$('#diceView').dataset.phase==='rolling'");
+  const rollStart=await run(`(()=>{const stage=$('#diceStage'),card=$('#diceStageCard'),r=card.getBoundingClientRect();return {visible:!stage.hidden,phase:card.dataset.phase,busy:$('#diceView').getAttribute('aria-busy'),cx:r.x+r.width/2,cy:r.y+r.height/2,vw:innerWidth,vh:innerHeight,text:card.textContent,faces:[...card.querySelectorAll('.dice-tile')].map(t=>t.querySelectorAll('.dice-pip').length)}})()`);
+  assert.equal(rollStart.visible,true,'own roll opens the center dice stage');
+  assert.equal(rollStart.phase,'rolling');
+  assert.equal(rollStart.busy,'true');
+  assert.ok(Math.abs(rollStart.cx-rollStart.vw/2)<2&&Math.abs(rollStart.cy-rollStart.vh/2)<2,'dice stage is centered in the viewport');
+  assert.ok(rollStart.text.includes('摇骰中')&&!/[0-9]/.test(rollStart.text),'rolling hides the numeric total');
+  assert.ok(rollStart.faces.every(n=>n>=1&&n<=6),'rolling dice show temporary faces');
+  await screenshot('dice-rolling-center');
+  await until('S.rolled');
+  await until("$('#diceView').dataset.phase==='settling'",10000);
+  const rolled=await run('({a:S.dice.a,b:S.dice.b})');
+  const settle=await run(`(()=>{const c=$('#diceStageCard');return {phase:c.dataset.phase,total:c.querySelector('.dice-total').textContent.trim(),faces:[...c.querySelectorAll('.dice-tile')].map(t=>t.querySelectorAll('.dice-pip').length),view:$('#diceView').dataset.phase,visible:!$('#diceStage').hidden}})()`);
+  assert.equal(settle.phase,'settling');assert.equal(settle.view,'settling');assert.equal(settle.visible,true);
+  assert.equal(settle.total,String(rolled.a+rolled.b),'center stage shows the authoritative total');
+  assert.deepEqual(settle.faces,[rolled.a,rolled.b],'center stage shows the authoritative faces');
+  await pause(160);await screenshot('dice-settling-center');
+  await until("$('#diceView').dataset.phase==='returning'",10000);
+  assert.equal(await run("getComputedStyle($('#diceView')).opacity"),'0','header dice stay hidden while the card flies back');
+  assert.ok(await run("$('#diceStageCard').getAnimations().length>0"),'returning card uses a transform animation');
+  await until("$('#diceView').dataset.phase==='idle'",15000);
+  assert.equal(await run("$('#diceStage').hidden"),true,'stage hides after returning');
+  assert.equal(await run("getComputedStyle($('#diceView')).opacity"),'1','header dice becomes visible after returning');
+  assert.equal(await run("$('#diceView .dice-total').textContent.trim()"),String(rolled.a+rolled.b),'header dice retains the final total');
+  assert.deepEqual(await run("[...$('#diceView').querySelectorAll('.dice-tile')].map(t=>t.querySelectorAll('.dice-pip').length)"),[rolled.a,rolled.b]);
+  // Same-timestamp state must not replay; a newer timestamp from another seat should animate.
+  const rolledSnapshot=await run('JSON.stringify(S)');
+  await run(`ws.onmessage({data:JSON.stringify({type:'state',state:JSON.parse(${JSON.stringify(rolledSnapshot)})})})`);
+  assert.equal(await run("$('#diceView').dataset.phase"),'idle','same dice timestamp does not replay');
+  const remoteState=await run(`(()=>{const n=structuredClone(S);n.dice={a:2,b:4,when:(S.dice?.when||Date.now())+1000};return JSON.stringify(n)})()`);
+  await run(`ws.onmessage({data:JSON.stringify({type:'state',state:${remoteState}})})`);
+  assert.equal(await run("$('#diceView').dataset.phase"),'rolling','a newer dice timestamp from another player animates');
+  await until("$('#diceView').dataset.phase==='settling'",10000);
+  assert.equal(await run("$('#diceStageCard .dice-total').textContent.trim()"),'6');
+  await until("$('#diceView').dataset.phase==='idle'",15000);
+  await run(`S=JSON.parse(${JSON.stringify(rolledSnapshot)});render()`);
+  assert.equal(await run("$('#diceView .dice-total').textContent.trim()"),String(rolled.a+rolled.b));
   if(await run('S.needMoveRobber')){
     await run("act({type:'moveRobber',hex:S.map.hexes.find(h=>h.id!==S.map.robber).id})");await pause(180);
     if(await run('S.stealFrom.length'))await run("act({type:'steal',from:S.stealFrom[0]})");
@@ -103,6 +140,38 @@ try{
   await run('openTrade()');await screenshot('trade-desktop');await run('closeModal()');
   const originalCode=await run('roomCode'), originalToken=await run('myToken');
   const seat=await run('S.viewer');await call('Page.reload');await until('typeof S!=="undefined" && S?.phase==="play"');assert.equal(await run('S.viewer'),seat);assert.equal(await run('currentRoom.isHost'),true);
+  assert.equal(await run("$('#diceStage').hidden"),true,'reload does not replay the dice animation');
+  const savedDiceState=await run('JSON.stringify(S)');
+  await call('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  const reducedNext=await run(`(()=>{const n=structuredClone(S);n.dice={a:6,b:1,when:(S.dice?.when||Date.now())+2000};return JSON.stringify(n)})()`);
+  await run(`ws.onmessage({data:JSON.stringify({type:'state',state:${reducedNext}})})`);
+  assert.equal(await run("$('#diceStage').hidden"),true,'reduced motion skips the center stage');
+  assert.equal(await run("$('#diceView').dataset.phase"),'idle');
+  assert.equal(await run("$('#diceView .dice-total').textContent.trim()"),'7','reduced motion renders the result immediately');
+  await run(`ws.onmessage({data:JSON.stringify({type:'state',state:JSON.parse(${JSON.stringify(savedDiceState)})})})`);
+  await call('Emulation.setEmulatedMedia',{features:[]});
+  // An error and a new game both cancel the center stage without leaving stray timers.
+  await run('startDiceMotion({local:true})');
+  assert.equal(await run("$('#diceView').dataset.phase"),'rolling');
+  await run("ws.onmessage({data:JSON.stringify({type:'error',msg:'测试错误'})})");
+  assert.equal(await run("$('#diceStage').hidden"),true,'error cancels the center stage');
+  assert.equal(await run("$('#diceView').dataset.phase"),'idle');
+  assert.match(await run("$('#toasts').lastElementChild.textContent"),/测试错误/);
+  await run("$('#toasts').lastElementChild.remove()");
+  await run('startDiceMotion({local:true})');
+  const nextGameState=await run(`(()=>{const n=structuredClone(S);n.id='ui-smoke-next-game';n.dice=null;n.rolled=false;return JSON.stringify(n)})()`);
+  await run(`ws.onmessage({data:JSON.stringify({type:'state',state:${nextGameState}})})`);
+  assert.equal(await run("$('#diceStage').hidden"),true,'new game cancels a running dice animation');
+  await run(`S=JSON.parse(${JSON.stringify(savedDiceState)});render()`);
+  // The enlarged card must stay inside a narrow phone viewport.
+  await run('startDiceMotion({local:true})');
+  await viewport(320,568,true);
+  await screenshot('dice-rolling-mobile');
+  const stageFit=await run(`(()=>{const r=$('#diceStageCard').getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,vw:innerWidth,vh:innerHeight}})()`);
+  assert.ok(stageFit.left>=0&&stageFit.right<=stageFit.vw&&stageFit.top>=0&&stageFit.bottom<=stageFit.vh,'center dice card fits a 320px viewport');
+  assert.equal(await run('document.documentElement.scrollWidth<=innerWidth'),true);
+  await run('stopDiceMotion(true)');
+  await viewport(1440,960);await run('fitBoard();drawBoard()');
   await viewport(390,844,true);await screenshot('game-mobile');
   const before=await run('zoomBoard(1.4); view.scale');
   await run("S.current=(S.current+1)%S.players.length;render()");await pause(100);
@@ -284,7 +353,7 @@ try{
   await until("typeof S!=='undefined'&&S?.viewer===0");
   assert.equal(await run('myToken'),originalToken,'normal room link resumes the player seat');
   assert.deepEqual(errors,[],'browser runtime errors');
-  console.log(JSON.stringify({passed:true,canvasClicks,players:3,touchChecks:['setup-confirm','pinch-with-pan','single-finger-pan','tap-after-pinch','discard-cards','trade-stepper'],viewports:['1440×960','390×844','320×844','320×568','768×844','844×390'],featureChecks:['trade-inventory','unavailable-reasons','sidebar-eight-players','turn-card-sort-motion','dock-hover','ai-only-room','mixed-room-eight','per-seat-difficulty','role-switch-reload','lobby-watch','spectator-token-isolation','spectator-host-reload'],screenshots:output,browserErrors:errors},null,2));
+  console.log(JSON.stringify({passed:true,canvasClicks,players:3,touchChecks:['setup-confirm','pinch-with-pan','single-finger-pan','tap-after-pinch','discard-cards','trade-stepper'],viewports:['1440×960','390×844','320×844','320×568','768×844','844×390'],featureChecks:['trade-inventory','unavailable-reasons','sidebar-eight-players','turn-card-sort-motion','dock-hover','ai-only-room','mixed-room-eight','per-seat-difficulty','role-switch-reload','lobby-watch','spectator-token-isolation','spectator-host-reload','dice-roll-center-return','dice-roll-dedup','dice-roll-cancel','dice-roll-reduced-motion'],screenshots:output,browserErrors:errors},null,2));
 } finally {
   socket?.terminate();chrome.kill();server.kill();
   await pause(200);try{fs.rmSync(profile,{recursive:true,force:true});}catch{}

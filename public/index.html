@@ -58,13 +58,14 @@
       <canvas id="board" aria-label="点击高亮交点或道路建造；可缩放和拖动"></canvas>
       <div id="hint" role="status"></div>
       <div id="boardTools" aria-label="棋盘缩放"><button id="zoomOut" type="button" title="缩小棋盘" aria-label="缩小棋盘">−</button><button id="zoomFit" type="button" title="显示全岛">全岛</button><button id="zoomIn" type="button" title="放大棋盘" aria-label="放大棋盘">＋</button></div>
-      <div id="diceView" class="diceview" aria-live="polite"></div>
+      <div id="diceView" class="diceview" aria-live="polite" aria-atomic="true" data-phase="idle"></div>
       <div id="buildConfirm" hidden></div>
     </section>
     <aside id="side"><div class="side-heading"><span class="eyebrow">开拓者</span><span id="gameGoal"></span></div><div id="playerCards"></div><div id="badgeBar" class="badges"></div><div id="bankBar" class="bankbar"></div><div id="diceStats" class="stats" hidden></div><div class="logbox"><div class="logtitle"><strong>岛上动态</strong><span id="deckLeft"></span></div><div id="botProgress" role="status" aria-live="polite" hidden></div><div id="log" role="log" aria-label="游戏日志"></div></div></aside>
   </main>
   <section id="handTray" class="hand-tray" aria-label="我的资源手牌"></section>
   <footer id="actionbar"></footer>
+  <div id="diceStage" class="dice-stage" hidden aria-hidden="true"><div id="diceStageCard" class="dice-stage-card" data-phase="rolling"></div></div>
   <button id="mobileInfoBtn" class="mobile-info-btn" aria-expanded="false" aria-controls="side">玩家与动态 ↑</button>
 </div>
 <div id="modal" hidden><div class="modal-card" id="modalCard" role="dialog" aria-modal="true" aria-label="游戏操作" tabindex="-1"></div></div>

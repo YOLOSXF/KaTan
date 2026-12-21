@@ -40,6 +40,11 @@ const ICON_PATHS = {
 function icon(type) { return `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${ICON_PATHS[type] || ICON_PATHS.cards}</svg>`; }
 function resourceIcon(r) { return `<img class="resource-icon" src="/assets/${r}.svg" alt="${CN[r]}" draggable="false"/>`; }
 let actionPending = false, retryAllowed = true, lastDiceStamp = null, pendingBuild = null;
+const DICE_MIN_ROLL_MS = 700, DICE_REMOTE_ROLL_MS = 650, DICE_SETTLE_MS = 480,
+  DICE_RESULT_HOLD_MS = 350, DICE_RETURN_MS = 320, DICE_WAIT_TIMEOUT_MS = 8000,
+  DICE_FACE_INTERVAL_MS = 80;
+let diceMotion = null;
+const prefersReducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 let ws = null, S = null, myToken = null, pickMode = null, hoverTarget = null, modalKind = null;
 let botProgress = null;
 const BOT_TOOL_LABELS = Object.freeze({ inspectBuilds:'建造位置', inspectResources:'资源缺口',
@@ -147,19 +152,21 @@ function connect(code, password = '') {
       }
     }
     else if (m.type === 'joined' || m.type === 'room') {
-      if (!m.room.started && S) { S = null; botProgress = null; closeModal(); }
+      if (!m.room.started && S) { resetDicePresentation(); S = null; botProgress = null; closeModal(); }
       $('#endGameBtn').hidden = !(m.room.started && m.room.isHost && m.room.mode === 'ai-only');
       showRoom(m.room);
     }
     else if (m.type === 'state') {
+      const previous = S;
       if ((S && S.id !== m.state.id) || m.state.winner != null) botProgress = null;
       actionPending = false;
       if (S && (S.id !== m.state.id || S.current !== m.state.current || m.state.eventPending)) {
         pendingBuild = null;
         if (!['discard', 'steal', 'win'].includes(modalKind)) closeModal();
       }
-      syncRobberMotion(S, m.state);
+      syncRobberMotion(previous, m.state);
       S = m.state; clockReceivedAt = performance.now(); showGame();
+      syncDiceMotion(previous, m.state);
       if (S.roadBuildLeft && S.viewer === S.current) pickMode = 'road';
       render();
       if (modalKind === 'trade') window.refreshTrade?.();
@@ -177,7 +184,7 @@ function connect(code, password = '') {
       renderBotProgress();
     }
     else if (m.type === 'error') {
-      actionPending = false; toast(m.msg);
+      actionPending = false; stopDiceMotion(true); toast(m.msg);
       if (/密码|不存在|已满/.test(m.msg)) { retryAllowed = false; connectionStatus('未连接', true); }
       if (/密码/.test(m.msg)) $('#passwordInput').focus();
     }
@@ -186,6 +193,7 @@ function connect(code, password = '') {
     if (ws !== socket) return;
     botProgress = null;
     if (S) renderBotProgress();
+    stopDiceMotion(true);
     actionPending = false; connectionStatus('连接断开', true);
     if (e.code === 4001) { retryAllowed = false; toast('此席位已在另一个页面打开'); }
     if (!retryAllowed || !roomCode || reconnectTimer) return;
@@ -325,7 +333,9 @@ function send(obj) {
 }
 function act(a) {
   if (actionPending) return false;
+  const localRoll = a?.type === 'roll' && !actionReason('roll') && !prefersReducedMotion();
   actionPending = send({ type: 'action', action: a });
+  if (actionPending && localRoll) startDiceMotion({ local: true, rollMs: DICE_MIN_ROLL_MS });
   return actionPending;
 }
 
@@ -369,15 +379,191 @@ function render() {
 }
 
 function activePlayer() { return S.phase === 'setup' ? S.legal?.setupPlayer ?? S.current : S.current; }
-function renderHeader() {
-  const die = n => {
-    const positions = {1:[4],2:[0,8],3:[0,4,8],4:[0,2,6,8],5:[0,2,4,6,8],6:[0,2,3,5,6,8]}[n];
-    return `<span class="dice-tile" aria-label="${n} 点">${Array.from({length:9},(_,i)=>`<i ${positions.includes(i) ? 'class="dice-pip"' : ''}></i>`).join('')}</span>`;
+/* ---------- 骰子动效 ---------- */
+const DICE_POSITIONS = {1:[4],2:[0,8],3:[0,4,8],4:[0,2,6,8],5:[0,2,4,6,8],6:[0,2,3,5,6,8]};
+function dicePipMarkup(n) {
+  const positions = DICE_POSITIONS[n] || [];
+  return Array.from({length:9},(_,i)=>`<i${positions.includes(i) ? ' class="dice-pip"' : ''}></i>`).join('');
+}
+function dieMarkup(n) {
+  return `<span class="dice-tile" aria-hidden="true">${dicePipMarkup(n)}</span>`;
+}
+function diceAnnouncement(dice) {
+  return `骰子落定，${dice.a} 点加 ${dice.b} 点，共 ${dice.a + dice.b} 点`;
+}
+function setDicePhase(phase) {
+  const view = $('#diceView'), stage = $('#diceStage'), card = $('#diceStageCard');
+  view.dataset.phase = phase;
+  if (phase === 'rolling') view.setAttribute('aria-busy', 'true');
+  else view.removeAttribute('aria-busy');
+  view.classList.toggle('rolled', phase === 'idle' && !!S?.dice);
+  stage.hidden = phase === 'idle';
+  if (phase === 'idle') delete stage.dataset.phase;
+  else stage.dataset.phase = phase;
+  if (phase !== 'idle') card.dataset.phase = phase;
+}
+function renderDiceStatic(dice) {
+  const view = $('#diceView'), stage = $('#diceStage');
+  view.innerHTML = dice
+    ? `<span class="dice-caption">本轮骰点</span>${dieMarkup(dice.a)}${dieMarkup(dice.b)}<strong class="dice-total" aria-hidden="true">${dice.a + dice.b}</strong><span class="sr-only">${esc(diceAnnouncement(dice))}</span>`
+    : '<span class="dice-caption">资源产出</span><span class="dice-pending">等待掷骰</span>';
+  view.classList.toggle('rolled', !!dice);
+  view.dataset.phase = 'idle';
+  view.removeAttribute('aria-busy');
+  stage.hidden = true;
+  delete stage.dataset.phase;
+}
+function paintDiceStage(phase, a, b, total, caption) {
+  const card = $('#diceStageCard');
+  card.dataset.phase = phase;
+  card.innerHTML = `<span class="dice-caption">${caption}</span><div class="dice-stage-dice">${dieMarkup(a)}${dieMarkup(b)}</div><strong class="dice-total dice-stage-total">${total}</strong>`;
+}
+function randomDiceFace() { return Math.floor(Math.random() * 6) + 1; }
+function refreshDiceStageFaces(faces) {
+  const tiles = $('#diceStageCard').querySelectorAll('.dice-tile');
+  if (tiles.length !== 2) return;
+  tiles[0].innerHTML = dicePipMarkup(faces[0]);
+  tiles[1].innerHTML = dicePipMarkup(faces[1]);
+}
+function scheduleDiceTimer(ms, fn) {
+  const motion = diceMotion;
+  if (!motion) return;
+  clearTimeout(motion.timer);
+  motion.timer = setTimeout(() => {
+    if (diceMotion !== motion) return;
+    motion.timer = 0;
+    fn();
+  }, Math.max(0, ms));
+}
+function diceAnimationFrame(now) {
+  const motion = diceMotion;
+  if (!motion || motion.phase !== 'rolling') { if (motion) motion.frame = 0; return; }
+  if (now - motion.lastFaceAt >= DICE_FACE_INTERVAL_MS) {
+    motion.faces = [randomDiceFace(), randomDiceFace()];
+    refreshDiceStageFaces(motion.faces);
+    motion.lastFaceAt = now;
+  }
+  motion.frame = requestAnimationFrame(diceAnimationFrame);
+}
+function startDiceMotion({ local = false, result = null, rollMs = DICE_REMOTE_ROLL_MS } = {}) {
+  if (!S || prefersReducedMotion()) return false;
+  stopDiceMotion(false);
+  const now = performance.now();
+  const motion = diceMotion = {
+    phase: 'rolling', local, result: local ? null : result, stamp: result?.when ?? null,
+    start: now, minRollUntil: now + rollMs, faces: [randomDiceFace(), randomDiceFace()],
+    lastFaceAt: now, gameId: S.id, frame: 0, timer: 0, watchdog: 0, animation: null,
   };
+  setDicePhase('rolling');
+  $('#diceView').innerHTML = '<span class="sr-only">骰子摇动中</span>';
+  paintDiceStage('rolling', motion.faces[0], motion.faces[1], '…', '摇骰中');
+  motion.frame = requestAnimationFrame(diceAnimationFrame);
+  if (!local && result) scheduleDiceTimer(motion.minRollUntil - now, beginDiceSettle);
+  else if (local) motion.watchdog = setTimeout(() => {
+    if (diceMotion === motion && motion.phase === 'rolling' && !motion.result) stopDiceMotion(true);
+  }, DICE_WAIT_TIMEOUT_MS);
+  return true;
+}
+function receiveDiceResult(dice) {
+  const motion = diceMotion;
+  if (!motion || motion.phase !== 'rolling' || motion.result) return false;
+  motion.result = dice;
+  motion.stamp = dice.when;
+  clearTimeout(motion.watchdog); motion.watchdog = 0;
+  scheduleDiceTimer(motion.minRollUntil - performance.now(), beginDiceSettle);
+  return true;
+}
+function beginDiceSettle() {
+  const motion = diceMotion;
+  if (!motion || motion.phase !== 'rolling' || !motion.result) return;
+  motion.phase = 'settling';
+  cancelAnimationFrame(motion.frame); motion.frame = 0;
+  clearTimeout(motion.watchdog); motion.watchdog = 0;
+  const dice = motion.result;
+  setDicePhase('settling');
+  paintDiceStage('settling', dice.a, dice.b, dice.a + dice.b, '本轮骰点');
+  $('#diceView').innerHTML = `<span class="sr-only">${esc(diceAnnouncement(dice))}</span>`;
+  scheduleDiceTimer(DICE_SETTLE_MS + DICE_RESULT_HOLD_MS, beginDiceReturn);
+}
+function beginDiceReturn() {
+  const motion = diceMotion;
+  if (!motion || motion.phase !== 'settling') return;
+  motion.phase = 'returning';
+  setDicePhase('returning');
+  const card = $('#diceStageCard'), view = $('#diceView');
+  const from = card.getBoundingClientRect(), to = view.getBoundingClientRect();
+  if (!prefersReducedMotion() && from.width && from.height && typeof card.animate === 'function') {
+    const dx = (to.left + to.width / 2) - (from.left + from.width / 2);
+    const dy = (to.top + to.height / 2) - (from.top + from.height / 2);
+    const scale = Math.min(to.width / from.width, to.height / from.height);
+    motion.animation = card.animate([
+      { transform: 'translate(0px, 0px) scale(1)', opacity: 1 },
+      { transform: `translate(${dx}px, ${dy}px) scale(${scale})`, opacity: .25 }
+    ], { duration: DICE_RETURN_MS, easing: 'cubic-bezier(.2,.8,.25,1)', fill: 'forwards' });
+  }
+  scheduleDiceTimer(DICE_RETURN_MS, () => {
+    if (diceMotion === motion) stopDiceMotion(true);
+  });
+}
+function stopDiceMotion(restore = true) {
+  const motion = diceMotion;
+  if (!motion) return;
+  diceMotion = null;
+  cancelAnimationFrame(motion.frame);
+  clearTimeout(motion.timer);
+  clearTimeout(motion.watchdog);
+  try { motion.animation?.cancel(); } catch {}
+  const stage = $('#diceStage'), card = $('#diceStageCard');
+  stage.hidden = true;
+  delete stage.dataset.phase;
+  card.removeAttribute('style');
+  card.innerHTML = '';
+  if (restore) {
+    renderDiceStatic(S?.dice ?? null);
+    lastDiceStamp = S?.dice?.when ?? null;
+  } else {
+    $('#diceView').dataset.phase = 'idle';
+    $('#diceView').removeAttribute('aria-busy');
+    $('#diceView').innerHTML = '';
+  }
+}
+function resetDicePresentation() {
+  stopDiceMotion(false);
+  lastDiceStamp = null;
+  $('#diceStage').hidden = true;
+  delete $('#diceStage').dataset.phase;
+  $('#diceStageCard').removeAttribute('style');
+  $('#diceStageCard').innerHTML = '';
+  $('#diceView').dataset.phase = 'idle';
+  $('#diceView').removeAttribute('aria-busy');
+  $('#diceView').innerHTML = '';
+}
+function syncDiceMotion(previous, next) {
+  if (!previous || previous.id !== next.id) {
+    resetDicePresentation();
+    return;
+  }
+  const prevStamp = previous.dice?.when ?? null;
+  const nextStamp = next.dice?.when ?? null;
+  if (diceMotion) {
+    if (diceMotion.phase === 'rolling' && diceMotion.local && !diceMotion.result) {
+      if (next.dice && nextStamp !== prevStamp) receiveDiceResult(next.dice);
+      return;
+    }
+    if (next.dice && nextStamp !== prevStamp) startDiceMotion({ local: false, result: next.dice });
+    return;
+  }
+  if (next.dice && nextStamp !== prevStamp) startDiceMotion({ local: false, result: next.dice });
+}
+matchMedia('(prefers-reduced-motion: reduce)').addEventListener?.('change', event => {
+  if (event.matches && diceMotion) stopDiceMotion(true);
+});
+
+function renderHeader() {
   const stamp = S.dice?.when ?? null;
-  if (stamp !== lastDiceStamp || !$('#diceView').innerHTML) {
-    $('#diceView').innerHTML = S.dice ? `<span class="dice-caption">本轮骰点</span>${die(S.dice.a)}${die(S.dice.b)}<strong class="dice-total">${S.dice.a + S.dice.b}</strong>` : '<span class="dice-caption">资源产出</span><span class="dice-pending">等待掷骰</span>';
-    $('#diceView').classList.toggle('rolled', !!S.dice); lastDiceStamp = stamp;
+  if (!diceMotion && (stamp !== lastDiceStamp || !$('#diceView').innerHTML)) {
+    renderDiceStatic(S.dice ?? null);
+    lastDiceStamp = stamp;
   }
   const cur = S.players[activePlayer()];
   const ph = S.phase === 'setup' ? '摆放' : S.phase === 'over' ? '已结束' : `回合 ${S.turn}`;
