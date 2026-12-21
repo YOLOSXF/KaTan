@@ -185,12 +185,12 @@ export function createGame(settings) {
     dice: null, tally: {}, discardQueue: [], needMoveRobber: false, robberByKnight: false,
     stealFrom: [], pendingStealer: null,
     roadBuildLeft: 0, devPlayedTurn: null, longest: { holder: null, len: 0 }, army: { holder: null, count: 0 },
-    offer: null, winner: null, log: [], events: [], eventSeq: 0, pendingStealEvent: null, turn: 1,
+    offer: null, lastOffer: null, winner: null, log: [], events: [], eventSeq: 0, pendingStealEvent: null, turn: 1,
     production: null,
   };
   for (const p of players) for (const r of RES) g.bank[r] -= p.res[r];
   addLog(g, null, `游戏开始：${({ small: '小地图', medium: '中地图', large: '大地图', epic: '超大大陆', twin: '双岛地峡' })[mapSize] || '小地图'} ${map.hexes.length} 块 · ${targetVP} 分获胜`);
-  addLog(g, players[g.current], `${tradePlayerName(g, g.current)} 先手，请依次摆放初始定居点和道路`);
+  addLog(g, players[g.current], `${tradePlayerName(g, g.current)} 先手，请依次摆放初始村庄和道路`);
   return g;
 }
 
@@ -232,6 +232,7 @@ function roadNetwork(g, p) {
   return available;
 }
 
+// freeMode 忽略资源成本，仍校验位置、连网与件数上限，用于找出结构上可建的位置。
 export function legalBuild(g, p, freeMode = false) {
   const out = { road: [], settlement: [], city: [], dev: false };
   if (g.phase !== 'play' || g.winner != null) return out;
@@ -241,12 +242,12 @@ export function legalBuild(g, p, freeMode = false) {
   if (p.roads.length < PIECES.road && (canAfford(p, COST.road) || g.roadBuildLeft > 0 || freeMode)) {
     for (const e of g.map.edges) if (!edgeOwner(g, e.id) && (net.has(e.a) || net.has(e.b))) out.road.push(e.id);
   }
-  const freeSettle = canAfford(p, COST.settlement);
+  const freeSettle = freeMode || canAfford(p, COST.settlement);
   for (const v of g.map.vertices) {
     if (p.settlements.length < PIECES.settlement && freeSettle && !busy.has(v.id) && p.roads.some(eid => { const e = g.map.eById[eid]; return e.a === v.id || e.b === v.id; })) out.settlement.push(v.id);
-    if (p.cities.length < PIECES.city && canAfford(p, COST.city) && p.settlements.includes(v.id)) out.city.push(v.id);
+    if (p.cities.length < PIECES.city && (freeMode || canAfford(p, COST.city)) && p.settlements.includes(v.id)) out.city.push(v.id);
   }
-  if (canAfford(p, COST.dev) && g.deck.length) out.dev = true;
+  if ((freeMode || canAfford(p, COST.dev)) && g.deck.length) out.dev = true;
   return out;
 }
 
@@ -303,7 +304,10 @@ function applyPlayerAct(g, playerId, act) {
     return act.type === 'acceptOffer' ? acceptOffer(g, idx) : rejectOffer(g, idx);
   }
   if (act.type === 'cancelOffer') {
-    if (g.offer && g.offer.from === idx) { addLog(g, g.players[idx], '取消了交易提案'); g.offer = null; }
+    if (g.offer && g.offer.from === idx) {
+      addLog(g, g.players[idx], '取消了交易提案');
+      g.offer = null; g.lastOffer = null;
+    }
     return null;
   }
   if (act.type === 'discard') {
@@ -352,21 +356,21 @@ function setupAct(g, pi, act) {
   const player = g.players[pi];
   const legal = legalSetup(g);
   if (step.kind === 'settlement') {
-    if (act.type !== 'placeSettlement' || !legal.includes(act.vertex)) return '这里不能放定居点';
+    if (act.type !== 'placeSettlement' || !legal.includes(act.vertex)) return '这里不能放村庄';
     player.settlements.push(act.vertex);
     g.setupAnchor[pi] = act.vertex;
     const isSecond = Math.floor(g.setupStep / 2) >= g.players.length;
-    addLog(g, player, `摆放第 ${isSecond ? '2' : '1'} 个定居点`);
+    addLog(g, player, `摆放第 ${isSecond ? '2' : '1'} 个村庄`);
     if (isSecond) {
       const vertex = g.map.vById[act.vertex];
       for (const hid of vertex.hexes) {
         const hex = g.map.hexes.find(h => h.id === hid);
         if (hex && hex.resource !== 'desert' && g.bank[hex.resource] > 0) { player.res[hex.resource]++; g.bank[hex.resource]--; }
       }
-      addLog(g, player, '获得第二个定居点周围地块的初始资源');
+      addLog(g, player, '获得第二个村庄周围地块的初始资源');
     }
   } else {
-    if (act.type !== 'placeRoad' || !legal.includes(act.edge)) return '道路必须贴着刚放的定居点';
+    if (act.type !== 'placeRoad' || !legal.includes(act.edge)) return '道路必须贴着刚放的村庄';
     g.map.eById[act.edge].owner = player.id; player.roads.push(act.edge);
     addLog(g, player, '摆放道路');
   }
@@ -580,11 +584,11 @@ function buyRoad(g, pi, edgeId) {
 }
 function buySettlement(g, pi, vId) {
   const p = g.players[pi];
-  if (!canAfford(p, COST.settlement)) return '资源不足（定居点 = 木1+砖1+羊1+麦1）';
-  if (!legalBuild(g, p).settlement.includes(vId)) return '这里不能建定居点';
+  if (!canAfford(p, COST.settlement)) return '资源不足（村庄 = 木1+砖1+羊1+麦1）';
+  if (!legalBuild(g, p).settlement.includes(vId)) return '这里不能建村庄';
   pay(g, p, COST.settlement);
   p.settlements.push(vId);
-  addLog(g, p, '建成了新定居点');
+  addLog(g, p, '建成了新村庄');
   updateLongest(g); checkWin(g);
   return null;
 }
@@ -595,7 +599,7 @@ function buyCity(g, pi, vId) {
   pay(g, p, COST.city);
   p.settlements = p.settlements.filter(v => v !== vId);
   p.cities.push(vId);
-  addLog(g, p, '定居点升级为城市！');
+  addLog(g, p, '村庄升级为城市！');
   updateLongest(g); checkWin(g);
   return null;
 }
@@ -654,7 +658,8 @@ function offerTrade(g, pi, give, want, rawTargets) {
   if (!canAfford(p, given)) return '你没有这么多资源';
   const targets = [...new Set(Array.isArray(rawTargets) ? rawTargets : g.players.map((_, i) => i).filter(i => i !== pi))];
   if (!targets.length || targets.some(i => !Number.isInteger(i) || i < 0 || i >= g.players.length || i === pi)) return '请选择有效的交易对象';
-  g.offer = { from: pi, give: given, want: wanted, targets };
+  g.offer = { from: pi, give: given, want: wanted, targets, rejected: [] };
+  g.lastOffer = null;
   addLog(g, p, `发起交易：出 ${bundleText(given)}，求 ${bundleText(wanted)}（等待响应）`);
   return null;
 }
@@ -670,15 +675,26 @@ function acceptOffer(g, qi) {
     from.res[r] += o.want[r] - o.give[r];
   }
   addLog(g, me, `与 ${tradePlayerName(g, o.from)} 成交：${bundleText(o.want)} ⇄ ${bundleText(o.give)}`);
+  g.lastOffer = {
+    from: o.from, give: { ...o.give }, want: { ...o.want },
+    acceptedBy: qi, rejected: [...(o.rejected || [])],
+    targets: o.targets.filter(i => i !== qi), at: Date.now(),
+  };
   g.offer = null;
   return null;
 }
 function rejectOffer(g, qi) {
   const o = g.offer; if (!o) return '当前没有交易提案';
   if (o.from === qi || !o.targets.includes(qi)) return '这份交易没有邀请你';
+  if (!Array.isArray(o.rejected)) o.rejected = [];
+  if (!o.rejected.includes(qi)) o.rejected.push(qi);
   o.targets = o.targets.filter(i => i !== qi);
   addLog(g, g.players[qi], `拒绝了 ${tradePlayerName(g, o.from)} 的交易提案`);
   if (!o.targets.length) {
+    g.lastOffer = {
+      from: o.from, give: { ...o.give }, want: { ...o.want },
+      acceptedBy: null, rejected: [...o.rejected], targets: [], at: Date.now(),
+    };
     g.offer = null;
     addLog(g, null, '交易提案已结束：所有受邀玩家均已拒绝');
   }
@@ -770,8 +786,11 @@ export function serialize(g, viewerId) {
   let legal = null;
   if (setupStep) legal = { setup: legalSetup(g), kind: setupStep.kind, setupPlayer: setupStep.p };
   else if (vi === g.current && g.winner == null && g.phase === 'play') {
+    const freeLegal = legalBuild(g, g.players[vi], true);
     legal = legalBuild(g, g.players[vi]);
-    legal.canPlayRoad = legalBuild(g, g.players[vi], true).road.length > 0;
+    legal.canPlayRoad = freeLegal.road.length > 0;
+    // 忽略资源成本时的村庄位置：前端据此拦截“想建村庄但资源不足”的点击，提示缺口而不是吸附到相邻道路。
+    legal.settlementSites = freeLegal.settlement;
     if (g.roadBuildLeft) legal.freeRoads = g.roadBuildLeft;
   }
   return {
@@ -790,7 +809,12 @@ export function serialize(g, viewerId) {
     eventPending: !!(g.discardQueue.length || g.needMoveRobber || g.stealFrom.length),
     dice: g.dice, tally: g.tally, deckLeft: g.deck.length,
     production: g.production ? { when: g.production.when, roll: g.production.roll, grants: g.production.grants } : null,
-    offer: g.offer ? { from: g.offer.from, fromName: tradePlayerName(g, g.offer.from), fromColor: g.players[g.offer.from].color, give: g.offer.give, want: g.offer.want, targets: g.offer.targets } : null,
+    offer: g.offer ? { from: g.offer.from, fromName: tradePlayerName(g, g.offer.from), fromColor: g.players[g.offer.from].color, give: g.offer.give, want: g.offer.want, targets: g.offer.targets, rejected: [...(g.offer.rejected || [])] } : null,
+    lastOffer: g.lastOffer && Date.now() - g.lastOffer.at < 15000 ? {
+      from: g.lastOffer.from, fromName: tradePlayerName(g, g.lastOffer.from), fromColor: g.players[g.lastOffer.from].color,
+      give: g.lastOffer.give, want: g.lastOffer.want, acceptedBy: g.lastOffer.acceptedBy,
+      rejected: [...(g.lastOffer.rejected || [])], targets: [...(g.lastOffer.targets || [])], at: g.lastOffer.at,
+    } : null,
     longest: { ...g.longest, name: g.longest.holder != null ? tradePlayerName(g, g.longest.holder) : null },
     army: { ...g.army, name: g.army.holder != null ? tradePlayerName(g, g.army.holder) : null },
     roadBuildLeft: g.roadBuildLeft,

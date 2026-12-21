@@ -2,14 +2,14 @@ import { RES_CN } from '../game/engine.js';
 import { rankRoadChoices } from './road-planner.js';
 
 const ACTION = Object.freeze({
-  placeSettlement: '安下定居点', placeRoad: '铺设开局道路', buildRoad: '继续修路',
-  buildSettlement: '建造定居点', buildCity: '升级城市', buyDev: '购买发展卡',
+  placeSettlement: '安下村庄', placeRoad: '铺设开局道路', buildRoad: '继续修路',
+  buildSettlement: '建造村庄', buildCity: '升级城市', buyDev: '购买发展卡',
   playKnight: '打出骑士牌', playYear: '使用丰收之年', playMono: '使用垄断之年',
   playRoad: '使用筑路工', bankTrade: '与银行兑换', offerTrade: '提出玩家交易',
   acceptOffer: '接受报价', rejectOffer: '拒绝报价', moveRobber: '移动强盗', steal: '选择抢牌目标', endTurn: '结束回合',
 });
 const AVOID = Object.freeze({
-  road: '继续修路', settlement: '建定居点', city: '升级城市', development: '买发展卡',
+  road: '继续修路', settlement: '建村庄', city: '升级城市', development: '发展卡',
   bankTrade: '与银行兑换', playerTrade: '向玩家报价', robber: '移动强盗', endTurn: '立即结束回合',
 });
 const REASON = Object.freeze({

@@ -39,7 +39,17 @@ const ICON_PATHS = {
 };
 function icon(type) { return `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${ICON_PATHS[type] || ICON_PATHS.cards}</svg>`; }
 function resourceIcon(r) { return `<img class="resource-icon" src="/assets/resources/${r}.webp" alt="${CN[r]}" draggable="false" onerror="this.onerror=null;this.src='/assets/${r}.svg'"/>`; }
+// 底部建设选项的水彩成本卡：icon 用于按钮，card 用于悬停/长按预览。
+const BUILD_ART = {
+  road: { icon:'/assets/ui/build-road-icon.webp', card:'/assets/ui/build-road.webp', alt:'道路建造成本：木材 1、砖块 1' },
+  settlement: { icon:'/assets/ui/build-settlement-icon.webp', card:'/assets/ui/build-settlement.webp', alt:'村庄建造成本：木材 1、砖块 1、羊毛 1、小麦 1' },
+  city: { icon:'/assets/ui/build-city-icon.webp', card:'/assets/ui/build-city.webp', alt:'城市建造成本：小麦 2、矿石 3' },
+  buyDev: { icon:'/assets/ui/build-dev-icon.webp', card:'/assets/ui/build-dev.webp', alt:'发展卡建造成本：羊毛 1、小麦 1、矿石 1' },
+};
+const buildIcon = mode => `<img class="build-icon" src="${BUILD_ART[mode]?.icon || ''}" alt="" width="22" height="22" draggable="false">`;
 let actionPending = false, retryAllowed = true, lastDiceStamp = null, pendingBuild = null;
+let buildPreviewTimer = 0, buildPreviewFor = null, buildPress = null, buildLongPress = null;
+let offerDialogDismissedKey = '', offerDialogRenderKey = '', offerOutcomeDismissedAt = 0, offerActiveKey = '';
 const DICE_MIN_ROLL_MS = 700, DICE_REMOTE_ROLL_MS = 650, DICE_SETTLE_MS = 480,
   DICE_RESULT_HOLD_MS = 350, DICE_RETURN_MS = 320, DICE_WAIT_TIMEOUT_MS = 8000,
   DICE_FACE_INTERVAL_MS = 80;
@@ -109,14 +119,14 @@ function actionReason(action) {
   if (action === 'endTurn' && S.offer) return '请先等待交易回复，或取消当前提案';
   const costs = {road:{wood:1,brick:1},settlement:{wood:1,brick:1,sheep:1,wheat:1},city:{wheat:2,ore:3},buyDev:{sheep:1,wheat:1,ore:1}};
   if (!costs[action]) return '';
-  const limit = {road:[m.roads,15,'道路'],settlement:[m.settlements,5,'定居点'],city:[m.cities,4,'城市']}[action];
+  const limit = {road:[m.roads,15,'道路'],settlement:[m.settlements,5,'村庄'],city:[m.cities,4,'城市']}[action];
   if (limit && limit[0] >= limit[1]) return `${limit[2]}已达到 ${limit[1]} 个的上限`;
   if (action === 'buyDev' && !S.deckLeft) return '发展卡牌堆已空';
   const missing = action === 'road' && S.roadBuildLeft ? '' : resourceShortage(costs[action]);
   if (missing) return missing;
   if (action === 'buyDev') return '';
   if (S.legal?.[action]?.length) return '';
-  return {road:'没有可连接的空路段；道路不能穿过对手的建筑',settlement:'没有合法交点：需要连接自己的道路，且与其他建筑至少隔一条边',city:'没有可升级的定居点'}[action];
+  return {road:'没有可连接的空路段；道路不能穿过对手的建筑',settlement:'没有合法交点：需要连接自己的道路，且与其他建筑至少隔一条边',city:'没有可升级的村庄'}[action];
 }
 function connectionStatus(text, offline = false) {
   $('#connectionStatus').textContent = text;
@@ -907,7 +917,7 @@ function renderPlayerCards() {
     card.style.setProperty('--player-color', p.color);
     card.innerHTML = `<div class="top"><span class="avatar" aria-label="玩家 ${i + 1}" title="玩家 ${i + 1}">${i + 1}</span><span class="player-identity"><span class="nm" title="${esc(p.name)}">${esc(p.name)}${i === S.viewer ? '<small class="you-tag">你</small>' : ''}</span>${difficultyBadge(p)}</span>${i === active ? '<span class="turn-status"><i></i>行动中</span>' : ''}<span class="vp"><b>${p.vp}</b>分</span></div>
       <div class="pcard-metrics" aria-label="${esc(p.name)}的建筑与行动统计">
-        <div title="定居点"><span>${icon('settlement')}定居点</span><strong>${p.settlements}</strong></div>
+        <div title="村庄"><span>${icon('settlement')}村庄</span><strong>${p.settlements}</strong></div>
         <div title="城市"><span>${icon('city')}城市</span><strong>${p.cities}</strong></div>
         <div title="最长连续道路"><span>${icon('road')}道路</span><strong>${p.roadLength ?? p.roads}</strong></div>
         <div title="仅统计主动打出骑士卡后的成功移动；掷出 7 不计入"><span>${icon('knight')}骑士</span><strong>${p.robberMoves ?? 0}</strong></div>
@@ -984,25 +994,26 @@ function renderStats() {
 $('#statsBtn').onclick = () => { $('#diceStats').hidden = !$('#diceStats').hidden; if (!$('#diceStats').hidden && matchMedia('(max-width:900px)').matches && !$('#game').classList.contains('info-open')) $('#mobileInfoBtn').click(); renderStats(); };
 $('#helpBtn').onclick = () => openModal(`<h3>❔ 玩法速览</h3>
   <div class="help-grid">
-    <div><b>1. 初始摆放</b><p>每人摆 2 个定居点与相连道路，顺序为正序再倒序。第二个定居点会带来相邻资源。</p></div>
+    <div><b>1. 初始摆放</b><p>每人摆 2 个村庄与相连道路，顺序为正序再倒序。第二个村庄会带来相邻资源。</p></div>
     <div><b>2. 每回合</b><p>掷骰子后产出资源，再建造、交易或购买发展卡。点击高亮处建造；手机先预览，再确认位置。双指可缩放棋盘。</p></div>
     <div><b>3. 强盗与交易</b><p>掷出 7 时，手牌超过 7 张的玩家各弃一半；然后移动强盗并抢夺一张牌。港口能降低银行交易比例。</p></div>
-    <div><b>4. 胜利点</b><p>定居点 1 分、城市 2 分；最长路至少 5 段和最大骑士团至少 3 张各加 2 分。胜利点发展卡只对持有者显示。</p></div>
+    <div><b>4. 胜利点</b><p>村庄 1 分、城市 2 分；最长路至少 5 段和最大骑士团至少 3 张各加 2 分。胜利点发展卡只对持有者显示。</p></div>
   </div><div class="help-cost">🛣️ 木1 砖1 · 🏠 木1 砖1 羊1 麦1 · 🏛️ 麦2 矿3 · 🃏 羊1 麦1 矿1</div>
   <div class="help-grid">
     <div><b>5. 发展卡</b><p>骑士可移动强盗；筑路工免费修两段路；丰收之年取两张资源；垄断之年收取全场一种资源。购入的卡要等下个自己的回合才能打出，每回合至多打一张。</p></div>
     <div><b>6. 港口</b><p>在港口所连接的任一海岸交点建房，即可使用 3:1 或对应资源 2:1 的银行交易比例。</p></div>
-  </div><div class="tip">每人至多 15 条路、5 个定居点、4 座城市；本版本每种资源各 29 张。详细规则：<a href="https://game.hullqin.cn/ktd" target="_blank" rel="noopener">原站</a> · <a href="https://www.catan.com/understand-catan/game-rules" target="_blank" rel="noopener">CATAN 官方</a></div>
+  </div><div class="tip">每人至多 15 条路、5 个村庄、4 座城市；本版本每种资源各 29 张。详细规则：<a href="https://game.hullqin.cn/ktd" target="_blank" rel="noopener">原站</a> · <a href="https://www.catan.com/understand-catan/game-rules" target="_blank" rel="noopener">CATAN 官方</a></div>
   <div class="mbtns"><button class="btn primary" onclick="closeModal()">明白了</button></div>`);
 
 function renderActionBar() {
+  hideBuildPreview();
   const bar = $('#actionbar'), m = me();
   if (S.phase === 'over') {
     bar.innerHTML = `<span class="waitmsg">${esc(S.players[S.winner].name)} 赢得这座岛屿 · ${S.players[S.winner].vp} 分</span>${currentRoom?.isHost ? '<button class="btn primary" onclick="send({type:\'restart\'})">再来一局 →</button>' : ''}`;
     return;
   }
   if (S.phase === 'setup') {
-    bar.innerHTML = `<span class="waitmsg">${activePlayer() === S.viewer ? (S.legal.kind === 'settlement' ? '选择高亮交点，安放你的定居点' : '选择相连的高亮道路，开启你的路网') : `等待 ${esc(S.players[activePlayer()].name)} 完成摆放`}<div class="wait-secondary">先放定居点，再放道路 · 正序与倒序各一轮</div></span>`;
+    bar.innerHTML = `<span class="waitmsg">${activePlayer() === S.viewer ? (S.legal.kind === 'settlement' ? '选择高亮交点，安放你的村庄' : '选择相连的高亮道路，开启你的路网') : `等待 ${esc(S.players[activePlayer()].name)} 完成摆放`}<div class="wait-secondary">先放村庄，再放道路 · 正序与倒序各一轮</div></span>`;
     return;
   }
   if (!m) {
@@ -1011,22 +1022,135 @@ function renderActionBar() {
   }
   const myTurn = !!m && S.viewer === S.current && !S.eventPending;
   const free = S.roadBuildLeft || 0;
-  const build = (mode,label,cost) => `<button class="btn abtn ${pickMode===mode?'active':''}" ${unavailable(actionReason(mode))} onclick="togglePick('${mode}')" aria-pressed="${pickMode===mode}"><span class="action-name">${icon(mode)}${label}</span><span class="cost">${cost}</span></button>`;
+  const build = (mode,label,cost) => `<button class="btn abtn build-btn ${pickMode===mode?'active':''}" data-build="${mode}" ${unavailable(actionReason(mode))} onclick="togglePick('${mode}')" aria-pressed="${pickMode===mode}"><span class="action-name">${buildIcon(mode)}${label}</span><span class="cost">${cost}</span></button>`;
   bar.innerHTML = `<span class="phase-step">${myTurn ? '轮到你了' : '等待对手'}<br>${S.rolled ? '交易与建设' : '掷骰与产出'}</span>
     <button class="btn primary abtn rollbtn" ${unavailable(actionReason('roll'))} onclick="act({type:'roll'})"><span class="action-name">${icon('dice')}${S.rolled ? '已掷骰' : '掷骰子'}</span><span class="cost">${S.rolled && S.dice ? S.dice.a + ' + ' + S.dice.b : '开始你的回合'}</span></button>
     ${build('road','道路',free ? '剩余 ' + free + ' 段免费' : '木 1 · 砖 1')}
-    ${build('settlement','定居点','木 · 砖 · 羊 · 麦')}
+    ${build('settlement','村庄','木 · 砖 · 羊 · 麦')}
     ${build('city','城市','麦 2 · 矿 3')}
-    <button class="btn abtn" ${unavailable(actionReason('buyDev'))} onclick="act({type:'buyDev'})"><span class="action-name">${icon('cards')}买发展卡</span><span class="cost">羊 1 · 麦 1 · 矿 1</span></button>
+    <button class="btn abtn build-btn" data-build="buyDev" ${unavailable(actionReason('buyDev'))} onclick="act({type:'buyDev'})"><span class="action-name">${buildIcon('buyDev')}发展卡</span><span class="cost">羊 1 · 麦 1 · 矿 1</span></button>
     <button class="btn abtn" ${unavailable(actionReason('trade'))} onclick="openTrade()"><span class="action-name">${icon('trade')}交易</span><span class="cost">玩家 / 银行</span></button>
     <button class="btn abtn end-btn" ${unavailable(actionReason('endTurn'))} onclick="act({type:'endTurn'})"><span class="action-name">结束回合 ${icon('end')}</span><span class="cost">交给下一位</span></button>`;
 }
 window.togglePick = (mode) => { pendingBuild = null; pickMode = pickMode === mode ? null : mode; render(); };
 window.act = act; window.send = send;
 
+/* ---------- 建设成本卡预览 ---------- */
+function buildPreviewEl() { return $('#buildCardPreview'); }
+function placeBuildPreview(btn) {
+  const preview = buildPreviewEl();
+  if (!preview || buildPreviewFor !== btn) return;
+  const r = btn.getBoundingClientRect(), w = preview.offsetWidth, h = preview.offsetHeight;
+  const margin = 10;
+  const left = Math.max(margin, Math.min(innerWidth - w - margin, r.left + r.width / 2 - w / 2));
+  const bar = btn.closest('#actionbar');
+  const anchorTop = bar ? Math.min(r.top, bar.getBoundingClientRect().top) : r.top;
+  let top = anchorTop - h - 12;
+  if (top < margin) top = Math.min(innerHeight - h - margin, r.bottom + 12);
+  preview.style.left = `${Math.round(left)}px`;
+  preview.style.top = `${Math.round(Math.max(margin, top))}px`;
+}
+function showBuildPreview(btn) {
+  if (buildPreviewTimer) { clearTimeout(buildPreviewTimer); buildPreviewTimer = 0; }
+  const preview = buildPreviewEl(), art = btn && BUILD_ART[btn.dataset.build];
+  if (!preview || !art) return;
+  const img = preview.querySelector('img');
+  if (img.getAttribute('src') !== art.card) {
+    img.src = art.card;
+    img.alt = art.alt;
+  }
+  const cost = btn.querySelector('.cost')?.textContent?.trim() || '';
+  const hint = btn.dataset.build === 'buyDev' ? '点击购买一张发展卡' : '点击后选择建造位置';
+  preview.querySelector('.build-card-note').textContent = cost ? `${cost} · ${hint}` : hint;
+  preview.classList.add('is-visible');
+  buildPreviewFor = btn;
+  placeBuildPreview(btn);
+  requestAnimationFrame(() => placeBuildPreview(btn));
+  img.onload = () => placeBuildPreview(btn);
+}
+function hideBuildPreview() {
+  if (buildPreviewTimer) { clearTimeout(buildPreviewTimer); buildPreviewTimer = 0; }
+  buildPreviewFor = null;
+  buildPreviewEl()?.classList.remove('is-visible');
+}
+function queueBuildPreview(btn) {
+  if (buildPreviewFor === btn) return;
+  if (buildPreviewTimer) clearTimeout(buildPreviewTimer);
+  buildPreviewTimer = setTimeout(() => {
+    buildPreviewTimer = 0;
+    if (btn.isConnected) showBuildPreview(btn);
+  }, 140);
+}
+(() => {
+  const bar = $('#actionbar');
+  if (!bar) return;
+  for (const art of Object.values(BUILD_ART)) { const img = new Image(); img.src = art.card; }
+  const finePointer = () => matchMedia('(hover:hover) and (pointer:fine)').matches;
+  bar.addEventListener('pointerover', e => {
+    if (e.pointerType !== 'mouse' || !finePointer()) return;
+    const btn = e.target.closest?.('.build-btn');
+    if (!btn || btn.contains(e.relatedTarget)) return;
+    queueBuildPreview(btn);
+  });
+  bar.addEventListener('pointerout', e => {
+    const btn = e.target.closest?.('.build-btn');
+    if (!btn || btn.contains(e.relatedTarget)) return;
+    if (buildPreviewTimer) { clearTimeout(buildPreviewTimer); buildPreviewTimer = 0; }
+    if (buildPreviewFor === btn) hideBuildPreview();
+  });
+  bar.addEventListener('focusin', e => {
+    const btn = e.target.closest?.('.build-btn');
+    if (btn && btn.matches(':focus-visible')) queueBuildPreview(btn);
+  });
+  bar.addEventListener('focusout', e => {
+    const btn = e.target.closest?.('.build-btn');
+    if (btn && buildPreviewFor === btn) hideBuildPreview();
+  });
+  document.addEventListener('pointerdown', e => {
+    const btn = e.target.closest?.('.build-btn');
+    if (buildPreviewFor && e.pointerType !== 'mouse') hideBuildPreview();
+    if (!btn || e.pointerType === 'mouse') return;
+    if (buildPress) { clearTimeout(buildPress.timer); buildPress = null; }
+    const press = { btn, x: e.clientX, y: e.clientY, timer: 0, fired: false };
+    press.timer = setTimeout(() => {
+      if (buildPress !== press || !btn.isConnected) return;
+      press.fired = true;
+      showBuildPreview(btn);
+      if (navigator.vibrate) { try { navigator.vibrate(8); } catch {} }
+    }, 480);
+    buildPress = press;
+  }, { passive: true });
+  document.addEventListener('pointermove', e => {
+    if (buildPress && Math.hypot(e.clientX - buildPress.x, e.clientY - buildPress.y) > 10) {
+      clearTimeout(buildPress.timer); buildPress = null;
+    }
+  }, { passive: true });
+  document.addEventListener('pointerup', () => {
+    if (!buildPress) return;
+    clearTimeout(buildPress.timer);
+    const press = buildPress; buildPress = null;
+    if (!press.fired) return;
+    buildLongPress = press;
+    setTimeout(() => { if (buildLongPress === press) buildLongPress = null; }, 700);
+  }, { passive: true });
+  document.addEventListener('pointercancel', () => {
+    if (buildPress) { clearTimeout(buildPress.timer); buildPress = null; }
+  }, { passive: true });
+  document.addEventListener('click', e => {
+    if (!buildLongPress) return;
+    const press = buildLongPress; buildLongPress = null;
+    if (e.target.closest?.('.build-btn') === press.btn) {
+      e.preventDefault(); e.stopImmediatePropagation();
+    }
+  }, true);
+  document.addEventListener('contextmenu', e => { if (e.target.closest?.('.build-btn')) e.preventDefault(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') hideBuildPreview(); });
+  window.addEventListener('resize', hideBuildPreview);
+})();
+
 function renderHint() {
   const h = $('#hint');
-  if (S.phase === 'setup') h.textContent = activePlayer() === S.viewer ? (S.legal.kind === 'settlement' ? '选择一个交点 · 定居点之间至少隔一条边' : '选择与新定居点相连的一条路') : `等待 ${S.players[activePlayer()].name} 摆放`;
+  if (S.phase === 'setup') h.textContent = activePlayer() === S.viewer ? (S.legal.kind === 'settlement' ? '选择一个交点 · 村庄之间至少隔一条边' : '选择与新村庄相连的一条路') : `等待 ${S.players[activePlayer()].name} 摆放`;
   else if (me()?.needDiscard) h.textContent = '请点选要弃掉的资源卡';
   else if (S.discardCount) {
     const waiting=S.players.filter(p=>p.needDiscard);
@@ -1035,7 +1159,7 @@ function renderHint() {
   else if (S.robberPending) h.textContent = S.viewer === S.current ? '选择另一块地形，移动强盗' : '等待对手移动强盗';
   else if (S.stealPending) h.textContent = '等待选择抢牌目标';
   else if (S.roadBuildLeft) h.textContent = S.viewer === S.current ? `筑路工 · 还可免费修建 ${S.roadBuildLeft} 段道路` : '对手正在修建免费道路';
-  else if (pickMode) h.textContent = `${{road:'选择高亮路段',settlement:'选择高亮交点',city:'选择你的定居点'}[pickMode]} · 再按一次操作按钮可取消`;
+  else if (pickMode) h.textContent = `${{road:'选择高亮路段',settlement:'选择高亮交点',city:'选择你的村庄'}[pickMode]} · 再按一次操作按钮可取消`;
   else if (S.phase === 'over') h.textContent = '本局已结束';
   else if (S.viewer === S.current) h.textContent = S.rolled ? '选择下方操作，或直接点击棋盘高亮处' : '掷骰开始回合，也可以先打出发展卡';
   else h.textContent = `等待 ${S.players[S.current].name} 行动`;
@@ -1051,17 +1175,149 @@ document.addEventListener('keydown', e => {
   }
 });
 
+const bundlePlain = bundle => RES.filter(r => bundle?.[r]).map(r => `${CN[r]} ${bundle[r]} 张`).join('、');
+const offerSignature = o => `${S.id}|${o.from}|${RES.map(r => o.give?.[r] || 0).join(',')}|${RES.map(r => o.want?.[r] || 0).join(',')}`;
+function offerRowsHTML(bundle) {
+  const rows = RES.filter(r => (bundle?.[r] || 0) > 0);
+  return rows.map(r => `<span class="tp-res-row">${resourceIcon(r)}<span class="tp-res-name">${CN[r]}</span><span class="tp-res-count">×${bundle[r]}</span></span>`).join('');
+}
+function offerNetHTML(receive, pay) {
+  const gain = [], loss = [];
+  for (const r of RES) {
+    const delta = (receive?.[r] || 0) - (pay?.[r] || 0);
+    if (!delta) continue;
+    (delta > 0 ? gain : loss).push(`<span class="${delta > 0 ? 'tp-gain' : 'tp-loss'}">${CN[r]} ${delta > 0 ? '+' : '−'}${Math.abs(delta)}</span>`);
+  }
+  const sep = gain.length && loss.length ? '<i class="tp-sep" aria-hidden="true"></i>' : '';
+  return gain.join('') + sep + loss.join('') || '<span>—</span>';
+}
+function offerResponseHTML(o, view) {
+  if (view === 'incoming') return '';
+  const players = i => S.players[i];
+  const chip = (i, kind, label) => {
+    const p = players(i);
+    if (!p) return '';
+    return `<span class="tp-respond is-${kind}"><i style="background:${esc(p.color)}"></i>${esc(p.name)}<small>${label}</small></span>`;
+  };
+  const chips = [];
+  if (view === 'outgoing') {
+    for (const i of o.targets || []) chips.push(chip(i, 'waiting', '等待'));
+    for (const i of o.rejected || []) chips.push(chip(i, 'rejected', '已拒绝'));
+  } else {
+    if (o.acceptedBy != null) chips.push(chip(o.acceptedBy, 'accepted', '已接受'));
+    for (const i of o.rejected || []) if (i !== o.acceptedBy) chips.push(chip(i, 'rejected', '已拒绝'));
+    for (const i of o.targets || []) chips.push(chip(i, 'waiting', '未回应'));
+  }
+  if (!chips.length) return '';
+  return `<div class="tp-responses" aria-label="回应情况"><span class="tp-responses-label">回应情况</span>${chips.join('')}</div>`;
+}
+function hideOfferDialog() {
+  const dlg = $('#offerDialog');
+  if (!dlg) return;
+  if (!dlg.hidden) dlg.hidden = true;
+  offerDialogRenderKey = '';
+}
+function renderOfferDialog(o, view) {
+  const dlg = $('#offerDialog'), card = $('#offerDialogCard');
+  if (!dlg || !card) return;
+  const fromViewer = o.from === S.viewer;
+  const receive = fromViewer ? o.want : o.give;
+  const pay = fromViewer ? o.give : o.want;
+  const acceptReason = view === 'incoming' ? (S.eventPending ? '请先完成弃牌、移动强盗或抢牌' : resourceShortage(o.want)) : '';
+  const rejectReason = view === 'incoming' && S.eventPending ? '请先完成当前事件' : '';
+  const viewKey = [view, offerSignature(o), o.acceptedBy ?? '', (o.rejected || []).join(','), (o.targets || []).join(','), S.viewer,
+    RES.map(r => me()?.res?.[r] ?? 0).join(','), S.eventPending, S.current, S.phase].join('|');
+  const wasHidden = dlg.hidden;
+  if (viewKey !== offerDialogRenderKey) {
+    const title = view === 'incoming' ? '收到交易提案' : view === 'outgoing' ? '等待交易回复' : view === 'accepted' ? '交易已成交' : '交易未达成';
+    let subtitle, hint;
+    if (view === 'incoming') {
+      subtitle = `${o.fromName} 向你发起资源交易`;
+      hint = S.eventPending ? '请先完成当前事件，再回应这份提案' : acceptReason || '接受后将立即完成资源交换';
+    } else if (view === 'outgoing') {
+      subtitle = '你向其他玩家发起资源交易';
+      hint = '等待受邀玩家回应';
+    } else if (view === 'accepted') {
+      const acceptor = S.players[o.acceptedBy];
+      subtitle = o.acceptedBy === S.viewer ? `你接受了 ${o.fromName} 的交易` : `${acceptor?.name || '对方'} 接受了交易`;
+      hint = '交易已完成，资源已更新';
+    } else {
+      subtitle = '所有受邀玩家均已拒绝';
+      hint = '交易未达成，未交换任何资源';
+    }
+    const leftRows = RES.filter(r => (receive?.[r] || 0) > 0).length;
+    const rightRows = RES.filter(r => (pay?.[r] || 0) > 0).length;
+    const netCount = RES.filter(r => (receive?.[r] || 0) !== (pay?.[r] || 0)).length;
+    const art = view === 'incoming' ? '/assets/ui/trade-proposal-incoming.webp' : '/assets/ui/trade-proposal.webp';
+    const actions = view === 'incoming'
+      ? `<button type="button" class="tp-action tp-reject" aria-label="拒绝交易" ${unavailable(rejectReason)} onclick="act({type:'rejectOffer'})"></button>
+         <button type="button" class="tp-action tp-accept" aria-label="接受交易" ${unavailable(acceptReason)} onclick="act({type:'acceptOffer'})"></button>`
+      : view === 'outgoing'
+      ? `<div class="tp-own-actions"><button type="button" class="tp-own-btn" onclick="dismissOfferDialog()">收起</button><button type="button" class="tp-own-btn danger" onclick="act({type:'cancelOffer'})">取消提案</button></div>`
+      : `<div class="tp-own-actions single"><button type="button" class="tp-own-btn primary" onclick="dismissOfferDialog()">关闭</button></div>`;
+    card.innerHTML = `<div class="tp-frame">
+        <img class="tp-art" src="${art}" alt="" draggable="false">
+        <h2 class="sr-only" id="offerDialogTitle">${esc(title)}</h2>
+        <p class="sr-only">${esc(subtitle)}：你将获得 ${esc(bundlePlain(receive))}，你需要支付 ${esc(bundlePlain(pay))}。</p>
+        <button type="button" class="tp-close" aria-label="收起交易提案" onclick="dismissOfferDialog()"></button>
+        <div class="tp-name" style="--offer-color:${esc(o.fromColor)}" title="${esc(o.fromName)}">${esc(o.fromName)}</div>
+        ${view === 'incoming' ? '' : `<div class="tp-title"><span>${esc(title)}</span></div>`}
+        <div class="tp-subtitle"><span>${esc(subtitle)}</span></div>
+        <div class="tp-res tp-res-left" data-rows="${leftRows}">${offerRowsHTML(receive)}</div>
+        <div class="tp-res tp-res-right" data-rows="${rightRows}">${offerRowsHTML(pay)}</div>
+        <div class="tp-result" data-count="${netCount}">${offerNetHTML(receive, pay)}</div>
+        <div class="tp-hint${acceptReason ? ' is-warn' : ''}"><span>${esc(hint)}</span></div>
+        ${actions}
+      </div>${offerResponseHTML(o, view)}`;
+    offerDialogRenderKey = viewKey;
+  }
+  dlg.hidden = false;
+  if (wasHidden && $('#modal').hidden && !document.hidden) {
+    requestAnimationFrame(() => { if (!dlg.hidden) card.focus({ preventScroll: true }); });
+  }
+}
+window.dismissOfferDialog = () => {
+  if (S?.offer) offerDialogDismissedKey = offerSignature(S.offer);
+  else if (S?.lastOffer) offerOutcomeDismissedAt = S.lastOffer.at;
+  render();
+};
+window.reopenOfferDialog = () => { offerDialogDismissedKey = ''; render(); };
+$('#offerDialog')?.addEventListener('click', e => { if (e.target.id === 'offerDialog') window.dismissOfferDialog(); });
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  const dlg = $('#offerDialog');
+  if (!dlg || dlg.hidden || !$('#modal').hidden) return;
+  window.dismissOfferDialog();
+}, true);
 function renderOfferBar() {
-  const bar = $('#offerBar');
-  if (!S.offer) { bar.hidden = true; return; }
-  const o = S.offer;
-  bar.hidden = false;
-  const txt = `💱 ${esc(o.fromName)} 的报价：出 ${bundleLabel(o.give)} ⇄ 求 ${bundleLabel(o.want)}`;
-  bar.innerHTML = `<span>${txt}</span>` + (o.from === S.viewer
-    ? `<span class="waitmsg">等待 ${o.targets?.length || 0} 人回复</span><button class="btn tiny" onclick="act({type:'cancelOffer'})">取消</button>`
-    : S.viewer < 0 ? '<span class="waitmsg">观战中</span>'
-    : !o.targets?.includes(S.viewer) ? '<span class="waitmsg">未邀请你</span>'
-    : `<button class="btn tiny primary" ${unavailable(S.eventPending ? '请先完成弃牌、移动强盗或抢牌' : resourceShortage(o.want))} onclick="act({type:'acceptOffer'})">接受</button><button class="btn tiny" ${unavailable(S.eventPending ? '请先完成当前事件' : '')} onclick="act({type:'rejectOffer'})">拒绝</button>`);
+  const bar = $('#offerBar'), o = S.offer, last = S.lastOffer;
+  if (o) {
+    const isOfferor = o.from === S.viewer;
+    const isTarget = S.viewer >= 0 && o.targets?.includes(S.viewer);
+    if (!isOfferor && !isTarget) { bar.hidden = true; bar.innerHTML = ''; hideOfferDialog(); return; }
+    offerActiveKey = offerSignature(o);
+    if (offerDialogDismissedKey === offerSignature(o)) {
+      bar.hidden = false;
+      bar.innerHTML = isOfferor
+        ? `<span>📜 你的交易提案 · 等待 ${o.targets?.length || 0} 人回复</span><button class="btn tiny primary" onclick="reopenOfferDialog()">查看提案</button><button class="btn tiny" onclick="act({type:'cancelOffer'})">取消</button>`
+        : `<span>📜 ${esc(o.fromName)} 的交易提案 · 你获得 ${bundleLabel(o.give)} · 你付出 ${bundleLabel(o.want)}</span><button class="btn tiny primary" onclick="reopenOfferDialog()">查看提案</button>`;
+      hideOfferDialog();
+    } else {
+      bar.hidden = true; bar.innerHTML = '';
+      renderOfferDialog(o, isOfferor ? 'outgoing' : 'incoming');
+    }
+    return;
+  }
+  offerDialogDismissedKey = '';
+  if (last && last.at !== offerOutcomeDismissedAt && offerActiveKey === offerSignature(last)
+    && (last.from === S.viewer || last.acceptedBy === S.viewer)) {
+    bar.hidden = true; bar.innerHTML = '';
+    renderOfferDialog(last, last.acceptedBy == null ? 'rejected' : 'accepted');
+    return;
+  }
+  if (last && offerActiveKey === offerSignature(last) && last.at === offerOutcomeDismissedAt) offerActiveKey = '';
+  bar.hidden = true; bar.innerHTML = '';
+  hideOfferDialog();
 }
 
 /* ---------- 弹窗 ---------- */
@@ -1574,7 +1830,7 @@ function drawBoard() {
     ctx.restore();
   }
 
-  // —— 定居点 / 城市（原版 vill/city 路径 + 径向渐变）——
+  // —— 村庄 / 城市（原版 vill/city 路径 + 径向渐变）——
   for (const p of S.players) {
     for (const vid of p.settleVerts) drawHouse(geom.vs[vid], p.color, false);
     for (const vid of p.cityVerts) drawHouse(geom.vs[vid], p.color, true);
@@ -1659,11 +1915,36 @@ setInterval(() => {
 
 /* ---------- 交互 ---------- */
 function evPos(e) { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
+// 资源不足时，村庄不会出现在 legal.settlement 里，但路口本身仍是可点击的建造意图：
+// 点击这些位置应提示资源缺口，绝不能因为距离相邻道路更近就改建成道路。
+function blockedSettlementTargets() {
+  if (!S || S.phase !== 'play' || S.viewer !== S.current || !S.rolled || S.eventPending || S.roadBuildLeft) return new Set();
+  if (pickMode && pickMode !== 'settlement') return new Set();
+  const legal = new Set(S.legal?.settlement || []);
+  return new Set((S.legal?.settlementSites || []).filter(id => !legal.has(id)));
+}
 function pickAt(mx, my) {
   const T=targets(), coarse=matchMedia('(pointer: coarse)').matches, hits=[];
+  const vertexRadius=Math.max(coarse?17:12,view.scale*.2);
   for(const vid of T.verts) {
     const v=geom.vs[vid], [x,y]=W2S(v.x,v.y), d=Math.hypot(mx-x,my-y);
-    if(d<Math.max(coarse?17:12,view.scale*.2)) hits.push({kind:'vert',id:vid,screen:[x,y],d});
+    if(d<vertexRadius) hits.push({kind:'vert',id:vid,screen:[x,y],d});
+  }
+  // 资源不足的路口按“点更靠近路口还是道路圆点”来判定意图，避免抢走本想点的相邻道路。
+  const blocked=blockedSettlementTargets();
+  if(blocked.size) {
+    let nearestRoadDot=Infinity;
+    for(const eid of T.edges) {
+      const e=S.map.edges.find(x=>x.id===eid), a=geom.vs[e.a], b=geom.vs[e.b];
+      const [ex,ey]=W2S((a.x+b.x)/2,(a.y+b.y)/2);
+      nearestRoadDot=Math.min(nearestRoadDot,Math.hypot(mx-ex,my-ey));
+    }
+    let blockedHit=null;
+    for(const vid of blocked) {
+      const v=geom.vs[vid], [x,y]=W2S(v.x,v.y), d=Math.hypot(mx-x,my-y);
+      if(d<vertexRadius && d<=nearestRoadDot && (!blockedHit || d<blockedHit.d)) blockedHit={kind:'vert',id:vid,screen:[x,y],d,blocked:true};
+    }
+    if(blockedHit) return blockedHit;
   }
   for(const eid of T.edges) {
     const e=S.map.edges.find(x=>x.id===eid), a=geom.vs[e.a],b=geom.vs[e.b];
@@ -1740,15 +2021,16 @@ cv.addEventListener('click',e=>{
   if(!S||!geom||e.button!==0)return;
   const [mx,my]=evPos(e),t=pickAt(mx,my);
   if(!t){pendingBuild=null;renderBuildConfirm();return;}
+  if(t.blocked){pendingBuild=null;renderBuildConfirm();toast(actionReason('settlement')||'资源不足，暂时无法建造村庄');return;}
   let action,label;
   if(S.phase==='setup' && activePlayer()===S.viewer){
-    if(S.legal.kind==='settlement'&&t.kind==='vert'){action={type:'placeSettlement',vertex:t.id};label='在此安放定居点';}
+    if(S.legal.kind==='settlement'&&t.kind==='vert'){action={type:'placeSettlement',vertex:t.id};label='在此安放村庄';}
     if(S.legal.kind==='road'&&t.kind==='edge'){action={type:'placeRoad',edge:t.id};label='在此安放道路';}
   }else if(S.needMoveRobber&&S.viewer===S.current&&t.kind==='hex'){action={type:'moveRobber',hex:t.id};label='把强盗移到这里';}
   else if(S.viewer===S.current&&!S.eventPending){
     if(t.kind==='edge'&&S.legal?.road?.includes(t.id)){action={type:'buildRoad',edge:t.id};label=S.roadBuildLeft?'免费修建道路':'修建道路 · 木1 砖1';}
     else if(t.kind==='vert'&&S.legal?.city?.includes(t.id)){action={type:'buildCity',vertex:t.id};label='升级城市 · 麦2 矿3';}
-    else if(t.kind==='vert'&&S.legal?.settlement?.includes(t.id)){action={type:'buildSettlement',vertex:t.id};label='建定居点 · 木砖羊麦各1';}
+    else if(t.kind==='vert'&&S.legal?.settlement?.includes(t.id)){action={type:'buildSettlement',vertex:t.id};label='建村庄 · 木砖羊麦各1';}
   }
   if(!action)return;
   if(matchMedia('(pointer: coarse)').matches){pendingBuild={action,label,target:t};renderBuildConfirm();drawBoard();}

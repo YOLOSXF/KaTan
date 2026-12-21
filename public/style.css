@@ -1639,6 +1639,20 @@ footer#actionbar {
   height:17px;
 }
 
+.abtn .build-icon {
+  width:22px;
+  height:22px;
+  flex:none;
+  object-fit:contain;
+  pointer-events:none;
+  -webkit-user-drag:none;
+  filter:drop-shadow(0 2px 2px #4a361526);
+}
+
+.abtn.build-btn .action-name {
+  gap:4px;
+}
+
 .abtn .cost {
   color:#a0a48e;
   font-size:9px;
@@ -1661,6 +1675,48 @@ footer#actionbar {
   background:#eaf0e5;
   color:#58744e;
   border-color:#d4dfcb;
+}
+
+.build-card-preview {
+  position:fixed;
+  z-index:36;
+  width:min(360px,calc(100vw - 20px));
+  pointer-events:none;
+  opacity:0;
+  visibility:hidden;
+  transform:translateY(6px) scale(.97);
+  transition:opacity .16s ease,transform .16s ease,visibility 0s linear .16s;
+}
+
+.build-card-preview.is-visible {
+  opacity:1;
+  visibility:visible;
+  transform:none;
+  transition:opacity .16s ease,transform .16s ease;
+}
+
+.build-card-preview img {
+  display:block;
+  width:100%;
+  height:auto;
+  filter:drop-shadow(0 12px 22px #2a3e2a4d);
+}
+
+.build-card-note {
+  display:flex;
+  justify-content:center;
+  width:max-content;
+  max-width:100%;
+  margin:7px auto 0;
+  padding:4px 12px;
+  border:1px solid #d5c298;
+  border-radius:999px;
+  background:#fffaf0f0;
+  color:#6b5839;
+  font-size:11px;
+  line-height:1.4;
+  white-space:nowrap;
+  box-shadow:0 3px 10px #2d3a1a1f;
 }
 
 .waitmsg {
@@ -2184,6 +2240,380 @@ footer#actionbar {
   height:20px;
 }
 
+/* ---------- 交易提案弹窗（使用 ui/交易提案.png 处理后的水彩底板） ---------- */
+#offerDialog {
+  position:fixed;
+  inset:0;
+  z-index:38;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  padding:16px;
+  background:#123a3666;
+  -webkit-backdrop-filter:blur(4px) saturate(1.05);
+  backdrop-filter:blur(4px) saturate(1.05);
+}
+
+#offerDialog[hidden] {
+  display:none;
+}
+
+.trade-proposal-card {
+  position:relative;
+  display:flex;
+  flex-direction:column;
+  width:min(860px,calc(100vw - 28px),calc((100dvh - 32px) * 1.333333));
+  max-height:calc(100dvh - 24px);
+  overflow-y:auto;
+  container-type:inline-size;
+  filter:drop-shadow(0 22px 34px #0b271b70);
+  animation:tradeProposalIn .24s cubic-bezier(.2,.85,.25,1);
+}
+
+.trade-proposal-card .tp-frame {
+  position:relative;
+  flex:none;
+}
+
+@keyframes tradeProposalIn {
+  from { opacity:0; transform:translateY(18px) scale(.96); }
+  to { opacity:1; transform:none; }
+}
+
+.trade-proposal-card:focus { outline:none; }
+
+.trade-proposal-card .tp-art {
+  display:block;
+  width:100%;
+  height:auto;
+  pointer-events:none;
+  user-select:none;
+  -webkit-user-drag:none;
+}
+
+.tp-name,
+.tp-title,
+.tp-subtitle,
+.tp-res,
+.tp-result,
+.tp-hint {
+  position:absolute;
+  pointer-events:none;
+}
+
+.tp-title {
+  left:24%;
+  right:24%;
+  top:7.4%;
+  height:10.8%;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  color:#4c2c18;
+  font:900 clamp(18px,5.1cqw,47px)/1 var(--serif,Georgia,serif);
+  letter-spacing:.04em;
+  text-align:center;
+  white-space:nowrap;
+  text-shadow:0 2px 0 #fff3d5a6,0 3px 6px #4d311d55;
+}
+
+.tp-name {
+  left:4.4%;
+  top:17.3%;
+  width:13.4%;
+  height:5.6%;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  padding:0 4%;
+  box-sizing:border-box;
+  background:linear-gradient(180deg,color-mix(in srgb,var(--offer-color,#a5463e),white 18%),var(--offer-color,#a5463e) 58%,color-mix(in srgb,var(--offer-color,#a5463e),black 18%));
+  border:1px solid #f4d388;
+  border-radius:7px;
+  color:#fff9e9;
+  font:800 clamp(8px,1.34cqw,12px)/1 var(--serif,Georgia,serif);
+  letter-spacing:.02em;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  text-shadow:0 1px 1px #5a2b1b88;
+  box-shadow:0 1px 3px #2f1d1066,inset 0 1px 0 #ffffff55;
+}
+
+.tp-subtitle {
+  left:24%;
+  right:24%;
+  top:20.5%;
+  height:5.4%;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:2.2%;
+  color:#5b3d22;
+  font:600 clamp(10px,1.55cqw,15px)/1.2 var(--serif,Georgia,serif);
+  text-align:center;
+  white-space:nowrap;
+}
+
+.tp-subtitle::before,
+.tp-subtitle::after {
+  content:"";
+  flex:1;
+  height:1px;
+  opacity:.8;
+}
+
+.tp-subtitle::before { background:linear-gradient(90deg,transparent,#7f5d35cc); }
+.tp-subtitle::after { background:linear-gradient(90deg,#7f5d35cc,transparent); }
+.tp-subtitle span { max-width:86%; overflow:hidden; text-overflow:ellipsis; }
+
+.tp-res {
+  top:34.8%;
+  height:23.5%;
+  display:flex;
+  flex-direction:column;
+  justify-content:center;
+  gap:clamp(1px,.22cqw,3px);
+  overflow:hidden;
+  color:#51361f;
+  --row-font:clamp(11px,2.4cqw,21px);
+  --row-icon:clamp(20px,5.2cqw,46px);
+}
+
+.tp-res-left { left:7.4%; width:39%; }
+.tp-res-right { left:54.8%; width:39%; }
+
+.tp-res[data-rows="3"] {
+  --row-font:clamp(10px,1.9cqw,17px);
+  --row-icon:clamp(18px,4.1cqw,36px);
+}
+
+.tp-res[data-rows="4"],
+.tp-res[data-rows="5"] {
+  --row-font:clamp(7px,1.35cqw,12px);
+  --row-icon:clamp(11px,2.8cqw,25px);
+}
+
+.tp-res-row {
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:clamp(2px,.6cqw,7px);
+  min-height:0;
+  font:700 var(--row-font)/1.12 var(--serif,Georgia,serif);
+}
+
+.tp-res-row .resource-icon {
+  width:var(--row-icon);
+  height:var(--row-icon);
+}
+
+.tp-res-name { letter-spacing:.02em; }
+.tp-res-count { font-size:.95em; color:#6a4a2c; }
+
+.tp-result {
+  left:22.8%;
+  right:22.8%;
+  top:67.3%;
+  height:8.4%;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:clamp(5px,1.5cqw,18px);
+  color:#53351e;
+  font:700 clamp(12px,2.8cqw,28px)/1 var(--serif,Georgia,serif);
+  white-space:nowrap;
+}
+
+.tp-result[data-count="5"] {
+  gap:clamp(3px,1cqw,12px);
+  font-size:clamp(10px,2.1cqw,21px);
+}
+
+.tp-result .tp-gain { color:#2e6a3d; }
+.tp-result .tp-loss { color:#9b3e2f; }
+
+.tp-result .tp-sep {
+  align-self:stretch;
+  width:1px;
+  background:#a88456;
+  opacity:.55;
+}
+
+.tp-hint {
+  left:28%;
+  right:28%;
+  top:75.9%;
+  height:5.3%;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  color:#6b4a2b;
+  font:600 clamp(9px,1.1cqw,11px)/1.2 var(--serif,Georgia,serif);
+  text-align:center;
+  white-space:nowrap;
+  overflow:hidden;
+}
+
+.tp-hint::before,
+.tp-hint::after {
+  content:"◆";
+  margin:0 clamp(3px,.8cqw,10px);
+  font-size:.62em;
+  opacity:.65;
+}
+
+.tp-hint.is-warn { color:#9b3e2f; font-weight:800; }
+
+.tp-action {
+  position:absolute;
+  top:81.6%;
+  height:11.9%;
+  padding:0;
+  border:0;
+  border-radius:20px;
+  background:transparent;
+  cursor:pointer;
+  -webkit-tap-highlight-color:transparent;
+}
+
+.tp-action.tp-reject { left:22.2%; width:25.6%; }
+.tp-action.tp-accept { left:51.7%; width:25.8%; }
+
+.tp-action::after,
+.tp-close::after {
+  content:"";
+  position:absolute;
+  inset:2%;
+  border-radius:24px;
+  pointer-events:none;
+  transition:box-shadow .16s ease,background .16s ease;
+}
+
+.tp-action:hover::after,
+.tp-action:focus-visible::after {
+  box-shadow:inset 0 0 0 3px #fff5c8,0 0 18px #ffd468;
+}
+
+.tp-action:focus-visible,
+.tp-close:focus-visible { outline:none; }
+
+.tp-action[aria-disabled="true"] { cursor:not-allowed; }
+.tp-action[aria-disabled="true"]::after { background:#f1e0bea8; }
+
+.tp-close {
+  position:absolute;
+  right:1.7%;
+  top:4.4%;
+  width:7.7%;
+  height:10.2%;
+  padding:0;
+  border:0;
+  border-radius:50%;
+  background:transparent;
+  cursor:pointer;
+  -webkit-tap-highlight-color:transparent;
+}
+
+.tp-close::after { border-radius:50%; }
+.tp-close:hover::after,
+.tp-close:focus-visible::after { box-shadow:inset 0 0 0 3px #fff5c8,0 0 18px #ffd468; }
+
+.tp-own-actions {
+  position:absolute;
+  left:15.5%;
+  right:15.5%;
+  bottom:4.6%;
+  height:13.7%;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:2.5%;
+  padding:0 1.2%;
+  border:1px solid #c9a36b;
+  border-radius:16px;
+  background:linear-gradient(180deg,#f6e7c9,#edd9b1);
+  box-shadow:inset 0 0 0 2px #fff9e7b8,0 3px 7px #3f2a1645;
+}
+
+.tp-own-btn {
+  flex:1;
+  min-width:0;
+  height:78%;
+  padding:0 8px;
+  border:2px solid #b6884a;
+  border-radius:999px;
+  background:linear-gradient(180deg,#fff8e7,#ecdcbd);
+  color:#5d4024;
+  font:800 clamp(11px,2.1cqw,21px)/1 var(--serif,Georgia,serif);
+  white-space:nowrap;
+  cursor:pointer;
+  box-shadow:0 2px 0 #b48f5c66,inset 0 1px 0 #ffffffa8;
+}
+
+.tp-own-actions.single .tp-own-btn { flex:0 1 46%; }
+.tp-own-btn:hover { filter:brightness(1.05); }
+.tp-own-btn:focus-visible { outline:3px solid #2c6f5e; outline-offset:2px; }
+.tp-own-btn.danger {
+  border-color:#7e281f;
+  background:linear-gradient(180deg,#c9564a,#983027);
+  color:#fff7e4;
+  text-shadow:0 1px 1px #4a160f66;
+}
+.tp-own-btn.primary {
+  border-color:#3e6548;
+  background:linear-gradient(180deg,#6aa476,#4b7c59);
+  color:#fff7e4;
+  text-shadow:0 1px 1px #1c382566;
+}
+
+.tp-responses {
+  position:relative;
+  flex:none;
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:6px 8px;
+  margin-top:8px;
+  padding:8px 12px;
+  border:1px solid #c8a66e;
+  border-radius:14px;
+  background:linear-gradient(165deg,#fff9ebf7,#f0ddbaf5);
+  box-shadow:0 8px 20px #1e311b33;
+  color:#5f4528;
+  font:600 clamp(10px,1.35cqw,13px)/1.25 var(--serif,Georgia,serif);
+}
+
+.tp-responses-label { flex:none; color:#7b5a33; font-weight:800; margin-right:2px; }
+
+.tp-respond {
+  display:inline-flex;
+  align-items:center;
+  gap:4px;
+  padding:3px 8px;
+  border:1px solid #d6bc8e;
+  border-radius:999px;
+  background:#fffdf5;
+  white-space:nowrap;
+}
+
+.tp-respond i {
+  flex:none;
+  width:.72em;
+  height:.72em;
+  border-radius:50%;
+  box-shadow:0 0 0 2px #fff4dc;
+}
+
+.tp-respond small { font-size:.86em; opacity:.88; margin-left:1px; }
+.tp-respond.is-rejected { color:#9c3e2f; background:#fbeee7; border-color:#dab3a4; }
+.tp-respond.is-accepted { color:#2e6a3d; background:#edf5e8; border-color:#b8caa9; }
+.tp-respond.is-waiting { color:#6a5235; }
+
+@media (prefers-reduced-motion:reduce) {
+  .trade-proposal-card { animation:none; }
+}
+
 #toasts {
   position:fixed;
   top:80px;
@@ -2629,6 +3059,10 @@ footer#actionbar {
     width:15px;
     height:15px;
   }
+  .abtn .build-icon {
+    width:18px;
+    height:18px;
+  }
   .abtn .action-name {
     gap:3px;
     white-space:nowrap;
@@ -2804,6 +3238,10 @@ footer#actionbar {
   .abtn {
     height:45px;
   }
+  .abtn .build-icon {
+    width:17px;
+    height:17px;
+  }
   .turn {
     position:static;
     font-size:10px;
@@ -2917,6 +3355,10 @@ footer#actionbar {
     min-width:0;
     max-width:none;
     font-size:10px;
+  }
+  .abtn .build-icon {
+    width:15px;
+    height:15px;
   }
   .abtn.primary {
     min-width:0;

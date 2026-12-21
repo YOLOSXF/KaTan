@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import WebSocket from 'ws';
-import {createGame,serialize,playerAct} from '../game/engine.js';
+import {createGame,serialize,playerAct,legalSetup} from '../game/engine.js';
 import {ruleBotAction} from '../bot.js';
 const chromeBin=process.env.CHROME_BIN || ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome','/usr/bin/google-chrome','/usr/bin/chromium'].find(p=>fs.existsSync(p));
 if(!chromeBin) throw new Error('Set CHROME_BIN to a Chrome/Chromium executable.');
@@ -100,6 +100,22 @@ try{
     await pause(160);
   }
   await until("S.phase==='play'");assert.ok(canvasClicks>=4);await viewport(1440,960);
+  // 底部建设选项使用水彩成本卡素材；桌面悬停可查看完整建造成本卡。
+  await until("[...document.querySelectorAll('#actionbar .build-icon')].every(i=>i.complete&&i.naturalWidth===128&&i.naturalHeight===128)");
+  assert.equal(await run("fetch('/assets/ui/build-road.webp').then(r=>r.headers.get('content-type'))"),'image/webp');
+  assert.equal(await run("document.querySelectorAll('#actionbar .build-btn').length"),4,'the four build actions show watercolor cost artwork');
+  assert.equal(await run("document.querySelector('#actionbar .build-btn[data-build=\"settlement\"] .action-name').textContent.trim()"),'村庄');
+  assert.equal(await run("document.querySelector('#actionbar .build-btn[data-build=\"buyDev\"] .action-name').textContent.trim()"),'发展卡');
+  const buildHover=await run("(()=>{const r=document.querySelector('#actionbar .build-btn[data-build=\"city\"]').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
+  await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:buildHover.x,y:buildHover.y});
+  await until("$('#buildCardPreview').classList.contains('is-visible')");
+  const buildCard=await run("(()=>{const p=$('#buildCardPreview'),img=p.querySelector('img'),r=p.getBoundingClientRect(),bar=$('#actionbar').getBoundingClientRect();return {w:img.naturalWidth,h:img.naturalHeight,note:p.querySelector('.build-card-note').textContent,left:r.left,right:r.right,top:r.top,bottom:r.bottom,vw:innerWidth,vh:innerHeight,barTop:bar.top}})()");
+  assert.equal(buildCard.w,600);assert.equal(buildCard.h,409,'city cost artwork keeps its aspect ratio');
+  assert.match(buildCard.note,/麦 2 · 矿 3/);
+  assert.ok(buildCard.left>=0&&buildCard.right<=buildCard.vw&&buildCard.top>=0,'build cost card preview stays on screen');
+  assert.ok(buildCard.bottom<=buildCard.barTop+1,'build cost card preview opens above the action bar');
+  await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:5,y:5});
+  await until("!$('#buildCardPreview').classList.contains('is-visible')");
   await screenshot('game-desktop');
   // 本人掷骰：先在屏幕中央滚动，再落定、回弹并飞回原骰子区域。
   await run("act({type:'roll'})");
@@ -211,6 +227,48 @@ try{
   assert.equal(await run('modalKind'),'trade','unavailable bank action keeps the dialog open');
   await tapElement('#offerConfirm');assert.match(await run("$('#toasts').lastElementChild.textContent"),/选择要给出/);
   await run(`closeModal();S=JSON.parse(${JSON.stringify(snapshot)});render()`);
+  // 木砖够修路、羊麦不足时点击村庄路口：不能吸附到相邻道路并自动修路，应提示资源不足。
+  const guardGame=createGame({mapSize:'small',targetVP:10,startBonus:'none',playerNames:['海岸旅人','地图对手']});
+  while(guardGame.phase==='setup'){
+    const step=guardGame.setupSteps[guardGame.setupStep],id=legalSetup(guardGame)[0];
+    assert.equal(playerAct(guardGame,guardGame.players[step.p].id,step.kind==='settlement'?{type:'placeSettlement',vertex:id}:{type:'placeRoad',edge:id}),null);
+  }
+  const guardPlayer=guardGame.players[0];
+  {
+    const busy=new Set();
+    for(const q of guardGame.players)for(const v of q.settlements.concat(q.cities)){busy.add(v);for(const a of guardGame.map.vAdj.get(v))busy.add(a);}
+    let extended=false;
+    for(const eid of [...guardPlayer.roads]){
+      if(extended)break;
+      const r=guardGame.map.eById[eid],anchor=guardPlayer.settlements.find(v=>v===r.a||v===r.b),near=r.a===anchor?r.b:r.a;
+      for(const e of guardGame.map.edges){
+        if(e.owner)continue;
+        const other=e.a===near?e.b:e.b===near?e.a:null;
+        if(!other||busy.has(other))continue;
+        e.owner=guardPlayer.id;guardPlayer.roads.push(e.id);extended=true;break;
+      }
+    }
+  }
+  guardGame.current=0;guardGame.rolled=true;
+  guardPlayer.res={wood:1,brick:1,sheep:0,wheat:0,ore:0};
+  const guardState=serialize(guardGame,guardPlayer.id),guardSite=guardState.legal.settlementSites[0];
+  assert.ok(guardSite&&guardState.legal.road.length>0,'fixture has a settlement site and affordable roads');
+  await run(`S=${JSON.stringify(guardState)};pickMode=null;pendingBuild=null;render();fitBoard();drawBoard();$('#toasts').replaceChildren()`);
+  const guardPos=await run(`(()=>{const v=geom.vs[${JSON.stringify(guardSite)}];const [x,y]=W2S(v.x,v.y);const r=cv.getBoundingClientRect();return [r.x+x,r.y+y]})()`);
+  await tap(...guardPos);
+  assert.match(await run("$('#toasts').lastElementChild.textContent"),/资源不足：还缺 羊毛 1 张、小麦 1 张/);
+  assert.equal(await run('pendingBuild'),null,'blocked settlement tap does not queue a build');
+  assert.equal(await run('S.players[0].roads'),guardState.players[0].roads,'blocked settlement tap does not auto-build a road');
+  // 移动端长按建设按钮查看成本卡，不触发选点；短按仍能进入建设。
+  const buildTap=await run("(()=>{const r=document.querySelector('#actionbar .build-btn[data-build=\"road\"]').getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()");
+  await touch('touchStart',[{x:buildTap[0],y:buildTap[1],id:1}]);await pause(620);
+  assert.equal(await run("$('#buildCardPreview').classList.contains('is-visible')"),true,'long press shows the build cost card on touch');
+  assert.match(await run("$('#buildCardPreview img').getAttribute('src')"),/build-road\.webp/);
+  await touch('touchEnd',[]);await pause(140);
+  assert.equal(await run('pickMode'),null,'long press release does not enter placement');
+  await touch('touchStart',[{x:buildTap[0],y:buildTap[1],id:1}]);await touch('touchEnd',[]);await pause(140);
+  assert.equal(await run('pickMode'),'road','short tap still selects the build action');
+  await run(`S=JSON.parse(${JSON.stringify(snapshot)});render()`);
   await run("$('#toasts').replaceChildren();S.cards={knight:1,road:1,year:1,mono:1,fresh:['mono']};me().dev.vp=1;openCards()");
   await until("document.querySelectorAll('.dev-card').length===4&&[...document.querySelectorAll('.dev-card-art img')].every(i=>i.complete&&i.naturalWidth===392&&i.naturalHeight===526)&&[...document.querySelectorAll('.dev-deck-art')].every(i=>i.complete&&i.naturalWidth===240&&i.naturalHeight===322)");
   assert.equal(await run("$('#modal').hidden"),false);
