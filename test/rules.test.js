@@ -26,7 +26,7 @@ test('机器人发起交易后等待回复，不继续建造或反复结束回�
   assert.equal(isUsefulAIAction(state, { type: 'cancelOffer' }), true);
 });
 
-test('蛇形摆放只在第二个定居点发资源，银行总量守恒', () => {
+test('蛇形摆放只在第二个村庄发资源，银行总量守恒', () => {
   const g = game(3);
   for (let i = 0; i < 6; i++) {
     const step = g.setupSteps[g.setupStep];
@@ -149,6 +149,41 @@ test('筑路工期间其他玩家不能替当前玩家免费修路', () => {
   assert.match(playerAct(g, other.id, { type: 'buildRoad', edge }), /还没到你的回合/);
   assert.equal(other.roads.length, roadsBefore);
   assert.equal(g.roadBuildLeft, 2);
+});
+
+test('村庄资源不足时仍提供结构可建位置，直接请求失败且不会改成修路', () => {
+  const g = game(2); setup(g); g.rolled = true;
+  const p = g.players[0];
+  // 延长一条路，使其远端成为结构上可建村庄、但不与现有建筑相邻的位置。
+  const busy = new Set();
+  for (const q of g.players) for (const v of q.settlements.concat(q.cities)) { busy.add(v); for (const a of g.map.vAdj.get(v)) busy.add(a); }
+  let site = null;
+  for (const eid of [...p.roads]) {
+    if (site) break;
+    const r = g.map.eById[eid];
+    const anchor = p.settlements.find(v => v === r.a || v === r.b);
+    const near = r.a === anchor ? r.b : r.a;
+    for (const e of g.map.edges) {
+      if (e.owner) continue;
+      const other = e.a === near ? e.b : e.b === near ? e.a : null;
+      if (!other || busy.has(other)) continue;
+      e.owner = p.id; p.roads.push(e.id); site = other;
+      break;
+    }
+  }
+  assert.ok(site);
+  // 木砖足够修路，但羊毛、小麦不足，无法建造村庄。
+  p.res = { wood: 1, brick: 1, sheep: 0, wheat: 0, ore: 0 };
+  const state = serialize(g, p.id);
+  assert.equal(state.legal.settlement.includes(site), false);
+  assert.equal(legalBuild(g, p).settlement.includes(site), false);
+  assert.ok(state.legal.settlementSites.includes(site), '忽略资源成本时该路口应可作为村庄位置');
+  assert.ok(legalBuild(g, p, true).settlement.includes(site));
+  assert.ok(state.legal.road.length > 0, '同一份资源仍够修路');
+  const roadsBefore = p.roads.length;
+  assert.match(playerAct(g, p.id, { type: 'buildSettlement', vertex: site }), /资源不足/);
+  assert.equal(p.roads.length, roadsBefore, '建造村庄失败不能转而消耗资源修路');
+  assert.equal(p.settlements.includes(site), false);
 });
 
 test('最长路可在对手建筑处结束，不能从该点继续穿过', () => {
@@ -400,6 +435,38 @@ test('同名 AI 的交易对象在拒绝、成交和报价视图中包含座位�
   sender.kind = 'human';
   assert.equal(playerAct(match, sender.id, offer), null);
   assert.equal(serialize(match, receiver.id).offer.fromName, 'AI');
+});
+
+test('交易提案记录拒绝者，成交后保留接受者供发起者查看', () => {
+  const g = game(3); setup(g); g.rolled = true;
+  const [sender, first, second] = g.players;
+  for (const player of g.players) player.res = Object.fromEntries(RES.map(resource => [resource, 0]));
+  sender.res.wood = 4; sender.res.brick = 4;
+  first.res.sheep = 1; first.res.ore = 1;
+  second.res.sheep = 1; second.res.ore = 1;
+  assert.equal(playerAct(g, sender.id, { type: 'offerTrade', give: { wood: 2, brick: 1 }, want: { sheep: 1, ore: 1 }, targets: [1, 2] }), null);
+  assert.deepEqual(serialize(g, sender.id).offer.rejected, []);
+  assert.equal(playerAct(g, first.id, { type: 'rejectOffer' }), null);
+  const pending = serialize(g, sender.id).offer;
+  assert.deepEqual(pending.rejected, [1]);
+  assert.deepEqual(pending.targets, [2]);
+  assert.equal(playerAct(g, second.id, { type: 'acceptOffer' }), null);
+  const accepted = serialize(g, sender.id);
+  assert.equal(accepted.offer, null);
+  assert.equal(accepted.lastOffer.acceptedBy, 2);
+  assert.equal(accepted.lastOffer.fromName, sender.name);
+  assert.deepEqual(accepted.lastOffer.rejected, [1]);
+  assert.equal(serialize(g, first.id).lastOffer.acceptedBy, 2);
+
+  sender.res.wood = 4; sender.res.brick = 4;
+  first.res.sheep = 1; first.res.ore = 1;
+  second.res.sheep = 1; second.res.ore = 1;
+  assert.equal(playerAct(g, sender.id, { type: 'offerTrade', give: { wood: 2, brick: 1 }, want: { sheep: 1, ore: 1 }, targets: [1, 2] }), null);
+  assert.equal(playerAct(g, first.id, { type: 'rejectOffer' }), null);
+  assert.equal(playerAct(g, second.id, { type: 'rejectOffer' }), null);
+  const rejected = serialize(g, sender.id).lastOffer;
+  assert.equal(rejected.acceptedBy, null);
+  assert.deepEqual(rejected.rejected, [1, 2]);
 });
 
 test('AI 对不划算的玩家报价明确拒绝，逐一回应后提案结束', () => {

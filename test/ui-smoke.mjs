@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import WebSocket from 'ws';
-import {createGame,serialize,playerAct} from '../game/engine.js';
+import {createGame,serialize,playerAct,legalSetup} from '../game/engine.js';
 import {ruleBotAction} from '../bot.js';
 const chromeBin=process.env.CHROME_BIN || ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome','/usr/bin/google-chrome','/usr/bin/chromium'].find(p=>fs.existsSync(p));
 if(!chromeBin) throw new Error('Set CHROME_BIN to a Chrome/Chromium executable.');
@@ -100,6 +100,22 @@ try{
     await pause(160);
   }
   await until("S.phase==='play'");assert.ok(canvasClicks>=4);await viewport(1440,960);
+  // 底部建设选项使用水彩成本卡素材；桌面悬停可查看完整建造成本卡。
+  await until("[...document.querySelectorAll('#actionbar .build-icon')].every(i=>i.complete&&i.naturalWidth===128&&i.naturalHeight===128)");
+  assert.equal(await run("fetch('/assets/ui/build-road.webp').then(r=>r.headers.get('content-type'))"),'image/webp');
+  assert.equal(await run("document.querySelectorAll('#actionbar .build-btn').length"),4,'the four build actions show watercolor cost artwork');
+  assert.equal(await run("document.querySelector('#actionbar .build-btn[data-build=\"settlement\"] .action-name').textContent.trim()"),'村庄');
+  assert.equal(await run("document.querySelector('#actionbar .build-btn[data-build=\"buyDev\"] .action-name').textContent.trim()"),'发展卡');
+  const buildHover=await run("(()=>{const r=document.querySelector('#actionbar .build-btn[data-build=\"city\"]').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
+  await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:buildHover.x,y:buildHover.y});
+  await until("$('#buildCardPreview').classList.contains('is-visible')");
+  const buildCard=await run("(()=>{const p=$('#buildCardPreview'),img=p.querySelector('img'),r=p.getBoundingClientRect(),bar=$('#actionbar').getBoundingClientRect();return {w:img.naturalWidth,h:img.naturalHeight,note:p.querySelector('.build-card-note').textContent,left:r.left,right:r.right,top:r.top,bottom:r.bottom,vw:innerWidth,vh:innerHeight,barTop:bar.top}})()");
+  assert.equal(buildCard.w,600);assert.equal(buildCard.h,409,'city cost artwork keeps its aspect ratio');
+  assert.match(buildCard.note,/麦 2 · 矿 3/);
+  assert.ok(buildCard.left>=0&&buildCard.right<=buildCard.vw&&buildCard.top>=0,'build cost card preview stays on screen');
+  assert.ok(buildCard.bottom<=buildCard.barTop+1,'build cost card preview opens above the action bar');
+  await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:5,y:5});
+  await until("!$('#buildCardPreview').classList.contains('is-visible')");
   await screenshot('game-desktop');
   // 本人掷骰：先在屏幕中央滚动，再落定、回弹并飞回原骰子区域。
   await run("act({type:'roll'})");
@@ -211,6 +227,48 @@ try{
   assert.equal(await run('modalKind'),'trade','unavailable bank action keeps the dialog open');
   await tapElement('#offerConfirm');assert.match(await run("$('#toasts').lastElementChild.textContent"),/选择要给出/);
   await run(`closeModal();S=JSON.parse(${JSON.stringify(snapshot)});render()`);
+  // 木砖够修路、羊麦不足时点击村庄路口：不能吸附到相邻道路并自动修路，应提示资源不足。
+  const guardGame=createGame({mapSize:'small',targetVP:10,startBonus:'none',playerNames:['海岸旅人','地图对手']});
+  while(guardGame.phase==='setup'){
+    const step=guardGame.setupSteps[guardGame.setupStep],id=legalSetup(guardGame)[0];
+    assert.equal(playerAct(guardGame,guardGame.players[step.p].id,step.kind==='settlement'?{type:'placeSettlement',vertex:id}:{type:'placeRoad',edge:id}),null);
+  }
+  const guardPlayer=guardGame.players[0];
+  {
+    const busy=new Set();
+    for(const q of guardGame.players)for(const v of q.settlements.concat(q.cities)){busy.add(v);for(const a of guardGame.map.vAdj.get(v))busy.add(a);}
+    let extended=false;
+    for(const eid of [...guardPlayer.roads]){
+      if(extended)break;
+      const r=guardGame.map.eById[eid],anchor=guardPlayer.settlements.find(v=>v===r.a||v===r.b),near=r.a===anchor?r.b:r.a;
+      for(const e of guardGame.map.edges){
+        if(e.owner)continue;
+        const other=e.a===near?e.b:e.b===near?e.a:null;
+        if(!other||busy.has(other))continue;
+        e.owner=guardPlayer.id;guardPlayer.roads.push(e.id);extended=true;break;
+      }
+    }
+  }
+  guardGame.current=0;guardGame.rolled=true;
+  guardPlayer.res={wood:1,brick:1,sheep:0,wheat:0,ore:0};
+  const guardState=serialize(guardGame,guardPlayer.id),guardSite=guardState.legal.settlementSites[0];
+  assert.ok(guardSite&&guardState.legal.road.length>0,'fixture has a settlement site and affordable roads');
+  await run(`S=${JSON.stringify(guardState)};pickMode=null;pendingBuild=null;render();fitBoard();drawBoard();$('#toasts').replaceChildren()`);
+  const guardPos=await run(`(()=>{const v=geom.vs[${JSON.stringify(guardSite)}];const [x,y]=W2S(v.x,v.y);const r=cv.getBoundingClientRect();return [r.x+x,r.y+y]})()`);
+  await tap(...guardPos);
+  assert.match(await run("$('#toasts').lastElementChild.textContent"),/资源不足：还缺 羊毛 1 张、小麦 1 张/);
+  assert.equal(await run('pendingBuild'),null,'blocked settlement tap does not queue a build');
+  assert.equal(await run('S.players[0].roads'),guardState.players[0].roads,'blocked settlement tap does not auto-build a road');
+  // 移动端长按建设按钮查看成本卡，不触发选点；短按仍能进入建设。
+  const buildTap=await run("(()=>{const r=document.querySelector('#actionbar .build-btn[data-build=\"road\"]').getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()");
+  await touch('touchStart',[{x:buildTap[0],y:buildTap[1],id:1}]);await pause(620);
+  assert.equal(await run("$('#buildCardPreview').classList.contains('is-visible')"),true,'long press shows the build cost card on touch');
+  assert.match(await run("$('#buildCardPreview img').getAttribute('src')"),/build-road\.webp/);
+  await touch('touchEnd',[]);await pause(140);
+  assert.equal(await run('pickMode'),null,'long press release does not enter placement');
+  await touch('touchStart',[{x:buildTap[0],y:buildTap[1],id:1}]);await touch('touchEnd',[]);await pause(140);
+  assert.equal(await run('pickMode'),'road','short tap still selects the build action');
+  await run(`S=JSON.parse(${JSON.stringify(snapshot)});render()`);
   await run("$('#toasts').replaceChildren();S.cards={knight:1,road:1,year:1,mono:1,fresh:['mono']};me().dev.vp=1;openCards()");
   await until("document.querySelectorAll('.dev-card').length===4&&[...document.querySelectorAll('.dev-card-art img')].every(i=>i.complete&&i.naturalWidth===392&&i.naturalHeight===526)&&[...document.querySelectorAll('.dev-deck-art')].every(i=>i.complete&&i.naturalWidth===240&&i.naturalHeight===322)");
   assert.equal(await run("$('#modal').hidden"),false);
@@ -353,6 +411,11 @@ try{
   assert.equal(await run("productionFx?.started===true"),false,'resource animation waits for the dice to return');
   assert.equal(await run(`$('#handTray .hand-card.res-${prodHexA.resource} .hand-count').textContent`),String(prodBase.players[0].res[prodHexA.resource]),'hand count stays at the pre-roll value during dice animation');
   assert.equal(await run(`document.querySelector('#playerCards .pcard[data-player-index="1"] .pcard-details span:nth-child(3)').textContent`),`手牌 ${prodBase.players[1].total}`);
+  // 其他玩家或 AI 在掷骰后很快继续行动，同一次掷骰的后续状态不能取消已排队的产出动画。
+  const prodCont=structuredClone(prodAfter);
+  prodCont.players[1].total+=1;
+  await run(`ws.onmessage({data:JSON.stringify({type:'state',state:${JSON.stringify(prodCont)}})})`);
+  assert.equal(await run("!!productionFx && productionFx.started===false"),true,'same-roll follow-up state keeps pending production');
   await until("document.querySelectorAll('.resource-token').length===3",15000);
   const prodTokens=await run("[...document.querySelectorAll('.resource-token')].map(t=>({player:t.dataset.player,resource:t.dataset.resource,amount:t.dataset.amount}))");
   assert.deepEqual(prodTokens.slice().sort((a,b)=>a.player.localeCompare(b.player)),[
@@ -368,11 +431,11 @@ try{
   assert.equal(await run("document.querySelectorAll('.resource-token').length"),0,'flying tokens are removed after landing');
   assert.equal(await run(`$('#handTray .hand-card.res-${prodHexA.resource} .hand-count').textContent`),String(prodAfter.players[0].res[prodHexA.resource]),'self hand count increments when the resource arrives');
   assert.equal(await run("$('#handTray .hand-label b').firstChild.textContent"),String(prodAfter.players[0].total));
-  assert.equal(await run(`document.querySelector('#playerCards .pcard[data-player-index="1"] .pcard-details span:nth-child(3)').textContent`),`手牌 ${prodAfter.players[1].total}`,'other player card count increments when its resource arrives');
+  assert.equal(await run(`document.querySelector('#playerCards .pcard[data-player-index="1"] .pcard-details span:nth-child(3)').textContent`),`手牌 ${prodCont.players[1].total}`,'other player card count follows the latest state when its resource arrives');
   assert.equal(await run(`document.querySelector('#playerCards .pcard[data-player-index="2"] .pcard-details span:nth-child(3)').textContent`),`手牌 ${prodAfter.players[2].total}`);
   assert.match(await run("$('#productionAnnounce').textContent"),/资源产出/,'screen readers receive a public production summary');
   // 移动端：自己的资源飞入手牌，其他玩家的资源飞向顶部临时收益条。
-  const railAfter=structuredClone(prodAfter);
+  const railAfter=structuredClone(prodCont);
   railAfter.rolled=false;railAfter.rolled=true;
   railAfter.dice={a:1,b:3,when:railAfter.dice.when+1000};
   railAfter.production={when:railAfter.dice.when,roll:4,grants:[
@@ -387,7 +450,7 @@ try{
   await until("document.querySelectorAll('.resource-token').length===3",15000);
   assert.equal(await run("!!document.querySelector('#productionRail')"),true,'mobile shows the temporary production rail');
   assert.deepEqual(await run("[...document.querySelectorAll('#productionRail .prod-chip')].map(c=>c.dataset.playerIndex)"),['1','2'],'mobile rail only lists other players; self still flies to the hand');
-  assert.equal(await run(`$('#handTray .hand-card.res-${prodHexB.resource} .hand-count').textContent`),String(prodAfter.players[0].res[prodHexB.resource]),'mobile self hand still waits for arrival');
+  assert.equal(await run(`$('#handTray .hand-card.res-${prodHexB.resource} .hand-count').textContent`),String(prodCont.players[0].res[prodHexB.resource]),'mobile self hand still waits for arrival');
   await pause(180);await screenshot('resource-gain-mobile');
   await until('productionFx===null',10000);
   assert.equal(await run(`$('#handTray .hand-card.res-${prodHexB.resource} .hand-count').textContent`),String(railAfter.players[0].res[prodHexB.resource]));
@@ -405,14 +468,16 @@ try{
   cancelAfter.players[0].res[prodHexA.resource]+=2;cancelAfter.players[0].total+=2;cancelAfter.players[1].total+=1;
   await run(`ws.onmessage({data:JSON.stringify({type:'state',state:${JSON.stringify(cancelAfter)}})})`);
   await until("document.querySelectorAll('.resource-token').length===2",15000);
-  await run(`ws.onmessage({data:JSON.stringify({type:'state',state:${JSON.stringify(cancelAfter)}})})`);
-  assert.equal(await run('productionFx'),null,'a new state cancels pending resource animation');
+  const cancelledGame=structuredClone(cancelAfter);
+  cancelledGame.id='ui-smoke-production-cancelled';cancelledGame.dice=null;cancelledGame.rolled=false;cancelledGame.production=null;
+  await run(`ws.onmessage({data:JSON.stringify({type:'state',state:${JSON.stringify(cancelledGame)}})})`);
+  assert.equal(await run('productionFx'),null,'a new game cancels pending resource animation');
   assert.equal(await run("document.querySelectorAll('.resource-token').length"),0);
-  assert.equal(await run(`$('#handTray .hand-card.res-${prodHexA.resource} .hand-count').textContent`),String(cancelAfter.players[0].res[prodHexA.resource]),'cancelled animation snaps to authoritative counts');
+  assert.equal(await run(`$('#handTray .hand-card.res-${prodHexA.resource} .hand-count').textContent`),String(cancelledGame.players[0].res[prodHexA.resource]),'cancelled animation snaps to authoritative counts');
   // 减少动态效果时完全跳过资源飞行动画，数字直接更新。
   await call('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
-  const reducedProd=structuredClone(cancelAfter);
-  reducedProd.dice={a:2,b:2,when:reducedProd.dice.when+1000};
+  const reducedProd=structuredClone(cancelledGame);
+  reducedProd.rolled=true;reducedProd.dice={a:2,b:2,when:Date.now()+20000};
   reducedProd.production={when:reducedProd.dice.when,roll:4,grants:[{player:0,hexId:prodHexA.id,resource:prodHexA.resource,amount:1}]};
   reducedProd.players[0].res[prodHexA.resource]+=1;reducedProd.players[0].total+=1;
   await run(`ws.onmessage({data:JSON.stringify({type:'state',state:${JSON.stringify(reducedProd)}})})`);
@@ -478,6 +543,8 @@ try{
   for(let i=3;i>=2;i--){await tapElement('#roomPlayers .remove-bot');await until(`currentRoom.players.length===${i}`);}
   await viewport(390,844,true);await screenshot('ai-room-mobile');await viewport(1440,960);await screenshot('ai-room-desktop');
   await run("$('#startBtn').click()");await until("typeof S!=='undefined'&&S?.phase==='play'",15000);
+  await until("document.querySelectorAll('.resource-token').length>0",20000);
+  await screenshot('ai-resource-gain');
   assert.equal(await run('S.viewer'),-1);assert.equal(await run('S.players.every(p=>p.kind===\'bot\'&&p.res===null)'),true);
   assert.equal(await run("document.querySelectorAll('#playerCards .difficulty-badge').length"),2);
   assert.equal(await run("[...document.querySelectorAll('.pcard .top')].every(top=>{const mid=e=>{const r=e.getBoundingClientRect();return r.top+r.height/2};const y=mid(top.querySelector('.avatar'));return [...top.querySelectorAll('.nm,.difficulty-badge,.turn-status,.vp')].every(e=>Math.abs(mid(e)-y)<=2)})"),true,'player name, difficulty and turn status share one row');

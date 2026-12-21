@@ -10,7 +10,7 @@ const validBundle = bundle => bundle && typeof bundle === 'object' && !Array.isA
 const limitOf = value => Number.isInteger(value) ? Math.max(1, Math.min(8, value)) : 5;
 
 export const AGENT_TOOLS = Object.freeze({
-  inspectBuilds: '比较当前合法的定居点、城市或道路位置；参数 {"kind":"settlement|city|road","limit":5}',
+  inspectBuilds: '比较当前合法的村庄、城市或道路位置；参数 {"kind":"settlement|city|road","limit":5}',
   inspectResources: '查看一种建造目标的资源缺口和可用银行兑换；参数 {"goal":"road|settlement|city|dev"}',
   evaluateTrade: '试算交易对自己的影响；参数 {"mode":"bank|player|offer","give":...,"want":...}。player 中 give 是自己支付，want 是自己收到；offer 自动试算收到的当前报价，无需 give/want。',
   inspectRobber: '按公开建筑产出和分数比较强盗落点；参数 {"limit":5}',

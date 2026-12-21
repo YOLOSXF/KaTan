@@ -66,7 +66,7 @@ test('开局候选路先全部排名，再截取发送模型的数量', () => {
   assert.equal(compactStateForAI(state).choices.road.length, 10);
 });
 
-test('付费修路避开死路；已有可建落点时优先攒定居点资源', () => {
+test('付费修路避开死路；已有可建落点时优先攒村庄资源', () => {
   const state = forkState('play');
   assert.deepEqual(ruleBotAction(state), { type: 'buildRoad', edge: 'e1' });
   assert.equal(isUsefulAIAction(state, { type: 'buildRoad', edge: 'e0' }), false);
@@ -79,7 +79,7 @@ test('付费修路避开死路；已有可建落点时优先攒定居点资源',
   assert.equal(isUsefulAIAction(state, { type: 'buildRoad', edge: 'e0' }), false);
 });
 
-test('定居点棋子用尽时不再为假想的新定居点付费修路', () => {
+test('村庄棋子用尽时不再为假想的新村庄付费修路', () => {
   const state = forkState('play');
   state.players[0].settlements = 5;
   const choice = rankRoadChoices(state, state.legal.road)[0];
