@@ -211,7 +211,24 @@ try{
   assert.equal(await run('modalKind'),'trade','unavailable bank action keeps the dialog open');
   await tapElement('#offerConfirm');assert.match(await run("$('#toasts').lastElementChild.textContent"),/选择要给出/);
   await run(`closeModal();S=JSON.parse(${JSON.stringify(snapshot)});render()`);
-  await run("S.cards={knight:1,road:1,year:1,mono:1,fresh:['mono']};me().dev.vp=1;openCards()");await screenshot('development-mobile');assert.equal(await run("$('#modal').hidden"),false);await run('closeModal()');
+  await run("$('#toasts').replaceChildren();S.cards={knight:1,road:1,year:1,mono:1,fresh:['mono']};me().dev.vp=1;openCards()");
+  await until("document.querySelectorAll('.dev-card').length===4&&[...document.querySelectorAll('.dev-deck-art')].every(i=>i.complete&&i.naturalWidth===240&&i.naturalHeight===367)");
+  assert.equal(await run("$('#modal').hidden"),false);
+  assert.equal(await run("getComputedStyle(document.querySelector('.dev-card')).backgroundImage.includes('dev-card-frame.webp')"),true,'development cards use the parchment card frame');
+  assert.equal(await run("fetch('/assets/ui/dev-card-frame.webp').then(r=>r.headers.get('content-type'))"),'image/webp');
+  assert.equal(await run("fetch('/assets/ui/dev-card-back.webp').then(r=>r.headers.get('content-type'))"),'image/webp');
+  assert.equal(await run("[...document.querySelectorAll('.dev-card')].every(c=>c.scrollHeight<=c.clientHeight+1&&c.scrollWidth<=c.clientWidth+1)"),true,'development card content fits inside the card');
+  await screenshot('development-mobile');
+  await viewport(1440,960);
+  assert.equal(await run("new Set([...document.querySelectorAll('.dev-card')].map(c=>Math.round(c.getBoundingClientRect().top))).size"),1,'desktop development cards share one row');
+  assert.equal(await run("[...document.querySelectorAll('.dev-card')].every(c=>c.scrollHeight<=c.clientHeight+1&&c.scrollWidth<=c.clientWidth+1)"),true);
+  await screenshot('development-desktop');
+  await viewport(320,568,true);
+  assert.equal(await run("document.documentElement.scrollWidth<=innerWidth"),true,'development cards fit the narrow phone viewport');
+  assert.equal(await run("$('#modalCard').scrollWidth<=$('#modalCard').clientWidth"),true);
+  await screenshot('development-320');
+  await viewport(390,844,true);
+  await run('closeModal()');
   await run("me().res={wood:3,brick:2,sheep:2,wheat:1,ore:1};me().total=9;me().needDiscard=true;renderModals()");
   for(let i=1;i<=4;i++)await tapElement(`.resource-card:nth-child(${i})`);
   assert.equal(await run("document.querySelectorAll('.resource-card.selected').length"),4);assert.equal(await run("$('#discOk').getAttribute('aria-disabled')"),'false');await screenshot('discard-mobile');
@@ -370,7 +387,7 @@ try{
   await until("typeof S!=='undefined'&&S?.viewer===0");
   assert.equal(await run('myToken'),originalToken,'normal room link resumes the player seat');
   assert.deepEqual(errors,[],'browser runtime errors');
-  console.log(JSON.stringify({passed:true,canvasClicks,players:3,touchChecks:['setup-confirm','pinch-with-pan','single-finger-pan','tap-after-pinch','discard-cards','trade-stepper'],viewports:['1440×960','390×844','320×844','320×568','768×844','844×390'],featureChecks:['trade-inventory','unavailable-reasons','sidebar-eight-players','turn-card-sort-motion','dock-hover','ai-only-room','mixed-room-eight','per-seat-difficulty','role-switch-reload','lobby-watch','spectator-token-isolation','spectator-host-reload','dice-roll-center-return','dice-roll-dedup','dice-roll-cancel','dice-roll-reduced-motion','watercolor-terrain-art','watercolor-ocean-background','watercolor-resource-icons'],terrainDrawMs,screenshots:output,browserErrors:errors},null,2));
+  console.log(JSON.stringify({passed:true,canvasClicks,players:3,touchChecks:['setup-confirm','pinch-with-pan','single-finger-pan','tap-after-pinch','discard-cards','trade-stepper'],viewports:['1440×960','390×844','320×844','320×568','768×844','844×390'],featureChecks:['trade-inventory','unavailable-reasons','sidebar-eight-players','turn-card-sort-motion','dock-hover','ai-only-room','mixed-room-eight','per-seat-difficulty','role-switch-reload','lobby-watch','spectator-token-isolation','spectator-host-reload','dice-roll-center-return','dice-roll-dedup','dice-roll-cancel','dice-roll-reduced-motion','watercolor-terrain-art','watercolor-ocean-background','watercolor-resource-icons','watercolor-dev-cards'],terrainDrawMs,screenshots:output,browserErrors:errors},null,2));
 } finally {
   socket?.terminate();chrome.kill();server.kill();
   await pause(200);try{fs.rmSync(profile,{recursive:true,force:true});}catch{}

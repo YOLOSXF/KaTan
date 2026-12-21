@@ -654,7 +654,7 @@ function renderBotProgress() {
 }
 function renderHand() {
   const m = me();
-  $('#handTray').innerHTML = m ? `<div class="hand-label"><span class="eyebrow">你的资源</span><b>${m.total}<small>张手牌</small></b></div>${RES.map(r => `<div class="hand-card res-${r} ${m.res[r] ? '' : 'empty'}" title="${CN[r]} ${m.res[r]} 张"><span class="hand-count">${m.res[r]}</span>${resourceIcon(r)}<span class="hand-card-name">${CN[r]}</span></div>`).join('')}<button class="hand-dev" onclick="openCards()" aria-label="查看我的发展卡">${icon('cards')}<strong>${m.devCount}</strong><span>发展卡</span></button>` : '<span class="waitmsg">你正在观战 · 资源手牌仅对持有者可见</span>';
+  $('#handTray').innerHTML = m ? `<div class="hand-label"><span class="eyebrow">你的资源</span><b>${m.total}<small>张手牌</small></b></div>${RES.map(r => `<div class="hand-card res-${r} ${m.res[r] ? '' : 'empty'}" title="${CN[r]} ${m.res[r]} 张"><span class="hand-count">${m.res[r]}</span>${resourceIcon(r)}<span class="hand-card-name">${CN[r]}</span></div>`).join('')}<button class="hand-dev" onclick="openCards()" aria-label="查看我的发展卡"><img class="hand-dev-art" src="/assets/ui/dev-card-back.webp" alt="" aria-hidden="true"/><strong>${m.devCount}</strong><span>发展卡</span></button>` : '<span class="waitmsg">你正在观战 · 资源手牌仅对持有者可见</span>';
 }
 for (const dock of [$('#handTray'), $('#actionbar')]) {
   const items = () => dock.querySelectorAll('.hand-card,.hand-dev,.abtn');
@@ -787,9 +787,9 @@ window.openCards = () => {
   const rows = Object.entries(types).filter(([t])=>c[t]>0).map(([t,[label,art,desc,action]])=> {
     const ready = c[t] - fresh.filter(x=>x===t).length;
     const reason = !turn ? '等待自己的回合' : S.eventPending || S.roadBuildLeft ? '先完成当前事件' : S.devPlayed ? '本回合已使用发展卡' : !ready ? '新购入 · 下回合可用' : t==='road' && !S.legal?.canPlayRoad ? '暂无可修建的道路' : '';
-    return `<div class="dev-card">${icon(art)}<h4>${label}<span>×${c[t]}</span></h4><p>${desc}</p><small>${reason || '可用 '+ready+' 张'}</small><button class="btn ${reason?'':'primary'}" ${unavailable(reason)} onclick="${action}">${reason?'暂不可用':'打出这张卡'}</button></div>`;
+    return `<div class="dev-card dev-${t}${reason?' is-unavailable':''}"><div class="dev-card-head"><span class="dev-card-icon">${icon(art)}</span><h4>${label}</h4><span class="dev-count" title="持有 ${c[t]} 张">×${c[t]}</span></div><p>${desc}</p><small>${reason || '可用 '+ready+' 张'}</small><button class="btn ${reason?'':'primary'}" ${unavailable(reason)} onclick="${action}">${reason?'暂不可用':'打出这张卡'}</button></div>`;
   });
-  openModal(`<span class="eyebrow">YOUR DEVELOPMENT</span><h3>每张卡，都是新的可能</h3><p class="tip">每回合可打一张行动发展卡，新购入的卡要等下回合。</p><div class="dev-grid">${rows.join('')}</div>${!rows.length ? '<div class="empty-state">还没有行动发展卡。<br>用羊毛、小麦、矿石各一张购买。</div>' : ''}<div class="dev-vp">胜利点卡 · ${me().dev.vp} 张 <span>已自动计入自己的分数</span></div><div class="mbtns"><button class="btn" onclick="closeModal()">返回棋盘</button></div>`, 'cards');
+  openModal(`<div class="dev-modal-head"><div><span class="eyebrow">YOUR DEVELOPMENT</span><h3>每张卡，都是新的可能</h3><p class="tip">每回合可打一张行动发展卡，新购入的卡要等下回合。</p></div><div class="dev-deck" aria-hidden="true"><img class="dev-deck-art dev-deck-under" src="/assets/ui/dev-card-back.webp" alt=""/><img class="dev-deck-art" src="/assets/ui/dev-card-back.webp" alt=""/></div></div><div class="dev-grid">${rows.join('')}</div>${!rows.length ? '<div class="empty-state dev-empty">还没有行动发展卡。<br>用羊毛、小麦、矿石各一张购买。</div>' : ''}<div class="dev-vp"><span class="dev-vp-star" aria-hidden="true">✦</span><span><b>胜利点卡 · ${me().dev.vp} 张</b><small>已自动计入自己的分数</small></span></div><div class="mbtns"><button class="btn" onclick="closeModal()">返回棋盘</button></div>`, 'cards');
 };
 window.openYear = () => {
   openModal(`<h3>🌻 丰收之年 — 从银行领 2 张资源</h3>
