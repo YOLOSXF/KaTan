@@ -445,6 +445,60 @@ test('银行按整次掷骰发放资源，不因先发一块地而漏发下一�
   produce(g,6);assert.equal(g.bank.wood,0);assert.equal(g.players[0].res.wood,after[0]+1);
 });
 
+test('产出明细按来源地块汇总并只记录实际到账数量', async () => {
+  const { produce } = await import('../game/engine.js');
+  const g = game(2); setup(g);
+  g.map.hexes.forEach(h => { h.number = 0; });
+  g.players.forEach(p => { p.settlements = []; p.cities = []; p.res = Object.fromEntries(RES.map(r => [r, 0])); });
+  const hs = g.map.hexes.filter(h => h.id !== g.map.robber).slice(0, 2);
+  hs.forEach((h, i) => {
+    h.resource = 'wood'; h.number = 6;
+    g.players[i].settlements = [g.map.vertices.find(v => v.hexes.includes(h.id) && !v.hexes.includes(hs[1 - i].id)).id];
+  });
+  const grants = produce(g, 6);
+  assert.deepEqual(grants.slice().sort((a, b) => a.player - b.player), [
+    { player: 0, hexId: hs[0].id, resource: 'wood', amount: 1 },
+    { player: 1, hexId: hs[1].id, resource: 'wood', amount: 1 },
+  ]);
+  // 两名收益者竞争不足的银行库存时，按原规则整类不发，明细也不能虚构到账。
+  g.bank.wood = 1; g.players.forEach(p => p.res.wood = 0);
+  assert.deepEqual(produce(g, 6), []);
+  assert.deepEqual(g.players.map(p => p.res.wood), [0, 0]);
+  // 只有一个收益者时允许部分发放，明细反映实际支付量而不是原始产量。
+  g.players[1].settlements = [];
+  g.players[0].cities = g.players[0].settlements; g.players[0].settlements = [];
+  g.bank.wood = 1;
+  assert.deepEqual(produce(g, 6), [{ player: 0, hexId: hs[0].id, resource: 'wood', amount: 1 }]);
+  assert.equal(g.players[0].res.wood, 1);
+});
+
+test('序列化状态携带与掷骰时间匹配的公开产出明细', () => {
+  const fresh = game(2);
+  assert.equal(serialize(fresh, fresh.players[0].id).production, null);
+  let g = null, state = null, before = null;
+  for (let attempt = 0; attempt < 25; attempt++) {
+    const candidate = game(2); setup(candidate);
+    before = candidate.players.map(p => ({ ...p.res }));
+    assert.equal(playerAct(candidate, candidate.players[0].id, { type: 'roll' }), null);
+    state = serialize(candidate, candidate.players[0].id);
+    assert.equal(state.production.when, state.dice.when);
+    assert.equal(state.production.roll, state.dice.a + state.dice.b);
+    if (state.dice.a + state.dice.b === 7) {
+      assert.deepEqual(state.production.grants, []);
+      continue;
+    }
+    g = candidate;
+    break;
+  }
+  assert.ok(g, 'should observe a non-seven roll');
+  for (let i = 0; i < g.players.length; i++) for (const r of RES) {
+    const actual = g.players[i].res[r] - before[i][r];
+    const listed = state.production.grants.filter(x => x.player === i && x.resource === r).reduce((n, x) => n + x.amount, 0);
+    assert.equal(listed, actual, `production detail matches actual grant for player ${i} / ${r}`);
+  }
+  assert.equal(state.production.grants.every(x => x.amount > 0 && g.map.hexes.some(h => h.id === x.hexId)), true);
+});
+
 test('抢牌日志不向旁观者公开资源种类', () => {
   const g=game(2);setup(g);g.needMoveRobber=true;
   const h=g.map.hexes.find(h=>h.id!==g.map.robber);

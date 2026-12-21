@@ -43,7 +43,9 @@ let actionPending = false, retryAllowed = true, lastDiceStamp = null, pendingBui
 const DICE_MIN_ROLL_MS = 700, DICE_REMOTE_ROLL_MS = 650, DICE_SETTLE_MS = 480,
   DICE_RESULT_HOLD_MS = 350, DICE_RETURN_MS = 320, DICE_WAIT_TIMEOUT_MS = 8000,
   DICE_FACE_INTERVAL_MS = 80;
-let diceMotion = null;
+const PRODUCTION_HOLD_MS = 460, PRODUCTION_FLIGHT_MS = 720, PRODUCTION_MAX_CONCURRENT = 4,
+  PRODUCTION_STAGGER_MS = 120;
+let diceMotion = null, productionFx = null, productionRail = null, productionRailHideTimer = 0;
 const prefersReducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 let ws = null, S = null, myToken = null, pickMode = null, hoverTarget = null, modalKind = null;
 let botProgress = null;
@@ -152,12 +154,13 @@ function connect(code, password = '') {
       }
     }
     else if (m.type === 'joined' || m.type === 'room') {
-      if (!m.room.started && S) { resetDicePresentation(); S = null; botProgress = null; closeModal(); }
+      if (!m.room.started && S) { resetDicePresentation(); cancelResourceMotion(false); S = null; botProgress = null; closeModal(); }
       $('#endGameBtn').hidden = !(m.room.started && m.room.isHost && m.room.mode === 'ai-only');
       showRoom(m.room);
     }
     else if (m.type === 'state') {
       const previous = S;
+      cancelResourceMotion(false);
       if ((S && S.id !== m.state.id) || m.state.winner != null) botProgress = null;
       actionPending = false;
       if (S && (S.id !== m.state.id || S.current !== m.state.current || m.state.eventPending)) {
@@ -167,6 +170,7 @@ function connect(code, password = '') {
       syncRobberMotion(previous, m.state);
       S = m.state; clockReceivedAt = performance.now(); showGame();
       syncDiceMotion(previous, m.state);
+      queueProductionMotion(previous, m.state);
       if (S.roadBuildLeft && S.viewer === S.current) pickMode = 'road';
       render();
       if (modalKind === 'trade') window.refreshTrade?.();
@@ -184,7 +188,7 @@ function connect(code, password = '') {
       renderBotProgress();
     }
     else if (m.type === 'error') {
-      actionPending = false; stopDiceMotion(true); toast(m.msg);
+      actionPending = false; stopDiceMotion(true); cancelResourceMotion(true); toast(m.msg);
       if (/密码|不存在|已满/.test(m.msg)) { retryAllowed = false; connectionStatus('未连接', true); }
       if (/密码/.test(m.msg)) $('#passwordInput').focus();
     }
@@ -194,6 +198,7 @@ function connect(code, password = '') {
     botProgress = null;
     if (S) renderBotProgress();
     stopDiceMotion(true);
+    cancelResourceMotion(true);
     actionPending = false; connectionStatus('连接断开', true);
     if (e.code === 4001) { retryAllowed = false; toast('此席位已在另一个页面打开'); }
     if (!retryAllowed || !roomCode || reconnectTimer) return;
@@ -502,7 +507,9 @@ function beginDiceReturn() {
     ], { duration: DICE_RETURN_MS, easing: 'cubic-bezier(.2,.8,.25,1)', fill: 'forwards' });
   }
   scheduleDiceTimer(DICE_RETURN_MS, () => {
-    if (diceMotion === motion) stopDiceMotion(true);
+    if (diceMotion !== motion) return;
+    stopDiceMotion(true);
+    startProductionMotion();
   });
 }
 function stopDiceMotion(restore = true) {
@@ -556,8 +563,282 @@ function syncDiceMotion(previous, next) {
   if (next.dice && nextStamp !== prevStamp) startDiceMotion({ local: false, result: next.dice });
 }
 matchMedia('(prefers-reduced-motion: reduce)').addEventListener?.('change', event => {
-  if (event.matches && diceMotion) stopDiceMotion(true);
+  if (!event.matches) return;
+  if (diceMotion) stopDiceMotion(true);
+  cancelResourceMotion(true);
 });
+
+/* ---------- 掷骰产出动效 ---------- */
+function displayOwnRes(r) {
+  if (!S || S.viewer < 0) return 0;
+  const own = S.players[S.viewer];
+  if (productionFx && productionFx.gameId === S.id && productionFx.baseOwnRes) {
+    return (productionFx.baseOwnRes[r] ?? own.res?.[r] ?? 0) + (productionFx.arrivedRes[r] || 0);
+  }
+  return own.res?.[r] ?? 0;
+}
+function displayTotal(i) {
+  const p = S?.players?.[i];
+  if (!p) return 0;
+  if (productionFx && productionFx.gameId === S.id && Number.isFinite(productionFx.baseTotals[i])) {
+    return productionFx.baseTotals[i] + (productionFx.arrivedTotals[i] || 0);
+  }
+  return p.total;
+}
+function queueProductionMotion(previous, next) {
+  if (!previous || previous.id !== next.id || !next.dice || !next.production) return;
+  if (next.production.when !== next.dice.when || previous.dice?.when === next.dice.when) return;
+  if (prefersReducedMotion() || !diceMotion) return;
+  const hexIds = new Set(next.map.hexes.map(h => h.id));
+  const grants = (Array.isArray(next.production.grants) ? next.production.grants : [])
+    .filter(g => g && Number.isInteger(g.player) && next.players[g.player] && Number.isInteger(g.amount) && g.amount > 0
+      && RES.includes(g.resource) && hexIds.has(g.hexId))
+    .map(g => ({ player: g.player, hexId: g.hexId, resource: g.resource, amount: g.amount }));
+  if (!grants.length) return;
+  const hexOrder = new Map(next.map.hexes.map((h, i) => [h.id, i]));
+  grants.sort((a, b) => (hexOrder.get(a.hexId) - hexOrder.get(b.hexId)) || a.player - b.player);
+  const viewer = next.viewer;
+  const prevPlayer = viewer >= 0 ? previous.players[viewer] : null;
+  productionFx = {
+    gameId: next.id, diceWhen: next.dice.when, grants,
+    baseTotals: previous.players.map(p => p.total),
+    baseOwnRes: prevPlayer?.res ? { ...prevPlayer.res } : null,
+    arrivedTotals: next.players.map(() => 0),
+    arrivedRes: Object.fromEntries(RES.map(r => [r, 0])),
+    queue: [], active: 0, started: false, tokens: new Set(), layer: null, usesRail: false,
+  };
+}
+function productionSideVisible() {
+  const side = $('#side');
+  if (!side) return false;
+  const r = side.getBoundingClientRect();
+  return r.width > 0 && r.left < innerWidth - 36 && r.right > 24;
+}
+function removeProductionRail(immediate = true) {
+  clearTimeout(productionRailHideTimer);
+  productionRailHideTimer = 0;
+  const rail = productionRail;
+  productionRail = null;
+  if (!rail) return;
+  if (immediate || prefersReducedMotion() || typeof rail.animate !== 'function') {
+    rail.remove();
+    return;
+  }
+  const anim = rail.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 260, easing: 'ease-out', fill: 'forwards' });
+  anim.finished.catch(() => {}).finally(() => rail.remove());
+}
+function cancelResourceMotion(align = true) {
+  const fx = productionFx;
+  productionFx = null;
+  if (fx) {
+    for (const node of fx.tokens || []) {
+      try { node.getAnimations?.().forEach(animation => animation.cancel()); } catch {}
+      node.remove();
+    }
+    fx.tokens?.clear();
+    fx.layer?.remove();
+  }
+  removeProductionRail(true);
+  if (align && S) { renderHand(); renderPlayerCards(); }
+}
+function buildProductionRail(fx) {
+  const railPlayers = new Set();
+  if (!productionSideVisible()) {
+    for (const g of fx.grants) if (g.player !== S.viewer) railPlayers.add(g.player);
+  }
+  fx.usesRail = railPlayers.size > 0;
+  if (!fx.usesRail) return;
+  removeProductionRail(true);
+  const rail = document.createElement('div');
+  rail.id = 'productionRail';
+  rail.className = 'production-rail';
+  rail.setAttribute('aria-hidden', 'true');
+  const hintRect = $('#hint')?.getBoundingClientRect?.();
+  const top = hintRect && hintRect.height > 0 ? hintRect.bottom + 8 : (innerWidth < 900 ? 86 : 62);
+  rail.style.top = `${Math.round(Math.max(64, top))}px`;
+  rail.innerHTML = `<span class="production-rail-title">本轮产出</span>` + [...railPlayers].sort((a, b) => a - b).map(i => {
+    const p = S.players[i];
+    return `<span class="prod-chip" data-player-index="${i}" style="--seat-color:${p.color}"><i class="prod-seat">${i + 1}</i><span class="prod-chip-name">${esc(p.name)}</span><b data-prod-total>手 ${displayTotal(i)}</b></span>`;
+  }).join('');
+  document.body.appendChild(rail);
+  productionRail = rail;
+}
+function announceProduction(fx) {
+  const el = $('#productionAnnounce');
+  if (!el) return;
+  const byPlayer = new Map();
+  for (const g of fx.grants) {
+    if (!byPlayer.has(g.player)) byPlayer.set(g.player, new Map());
+    const byRes = byPlayer.get(g.player);
+    byRes.set(g.resource, (byRes.get(g.resource) || 0) + g.amount);
+  }
+  const parts = [...byPlayer.entries()].sort((a, b) => a[0] - b[0]).map(([i, byRes]) => {
+    const p = S.players[i];
+    return `${i + 1} 号 ${p.name} 获得 ${[...byRes.entries()].map(([r, n]) => `${CN[r]} ${n} 张`).join('、')}`;
+  });
+  el.textContent = `资源产出：${parts.join('；')}`;
+}
+function startProductionMotion() {
+  const fx = productionFx;
+  if (!fx || fx.started || prefersReducedMotion() || !S || fx.gameId !== S.id || fx.diceWhen !== S.dice?.when) return;
+  fx.started = true;
+  fx.queue = fx.grants.slice();
+  fx.layer = document.createElement('div');
+  fx.layer.className = 'resource-fx-layer';
+  fx.layer.setAttribute('aria-hidden', 'true');
+  document.body.appendChild(fx.layer);
+  buildProductionRail(fx);
+  announceProduction(fx);
+  launchNextProductionTokens(fx);
+}
+function resolveProductionTarget(fx, grant) {
+  if (grant.player === S.viewer) {
+    const card = document.querySelector(`#handTray .hand-card.res-${grant.resource}`);
+    if (card) {
+      const icon = card.querySelector('.resource-icon') || card;
+      return { rect: icon.getBoundingClientRect(), kind: 'hand' };
+    }
+  }
+  if (!fx.usesRail) {
+    const card = document.querySelector(`#playerCards .pcard[data-player-index="${grant.player}"]`);
+    if (card) {
+      const avatar = card.querySelector('.avatar') || card;
+      const rect = avatar.getBoundingClientRect();
+      if (rect.width && rect.height) return { rect, kind: 'player' };
+    }
+  }
+  const chip = productionRail?.querySelector(`.prod-chip[data-player-index="${grant.player}"]`);
+  if (chip) {
+    const totalEl = chip.querySelector('[data-prod-total]') || chip;
+    return { rect: totalEl.getBoundingClientRect(), kind: 'rail' };
+  }
+  const fallback = document.querySelector(`#playerCards .pcard[data-player-index="${grant.player}"] .avatar`)
+    || $('#handTray') || $('#boardwrap');
+  if (fallback) {
+    const rect = fallback.getBoundingClientRect();
+    if (rect.width && rect.height) return { rect, kind: 'fallback' };
+  }
+  return { rect: { left: innerWidth / 2 - 10, top: innerHeight / 2 - 10, width: 20, height: 20 }, kind: 'fallback' };
+}
+function pulseResourceTarget(el) {
+  if (!el || prefersReducedMotion() || typeof el.animate !== 'function') return;
+  el.animate([
+    { transform: 'scale(1)' },
+    { transform: 'scale(1.22)', offset: .45 },
+    { transform: 'scale(1)' }
+  ], { duration: 420, easing: 'cubic-bezier(.2,.8,.2,1)' });
+}
+function updateProductionArrivalDOM(grant) {
+  if (!S) return;
+  const i = grant.player, total = displayTotal(i);
+  const pcard = document.querySelector(`#playerCards .pcard[data-player-index="${i}"]`);
+  if (pcard) {
+    const handSpan = pcard.querySelector('.pcard-inventory span:first-child');
+    if (handSpan) handSpan.textContent = `手 ${total}`;
+    const detail = pcard.querySelectorAll('.pcard-details span')[2];
+    if (detail) detail.textContent = `手牌 ${total}`;
+    pulseResourceTarget(pcard.querySelector('.avatar'));
+  }
+  if (i === S.viewer) {
+    const count = displayOwnRes(grant.resource);
+    const card = document.querySelector(`#handTray .hand-card.res-${grant.resource}`);
+    if (card) {
+      const counter = card.querySelector('.hand-count');
+      if (counter) { counter.textContent = String(count); pulseResourceTarget(counter); }
+      card.classList.toggle('empty', !count);
+      card.title = `${CN[grant.resource]} ${count} 张`;
+    }
+    const label = document.querySelector('#handTray .hand-label b');
+    if (label) label.innerHTML = `${total}<small>张手牌</small>`;
+  }
+  const chip = productionRail?.querySelector(`.prod-chip[data-player-index="${i}"]`);
+  if (chip) {
+    const totalEl = chip.querySelector('[data-prod-total]');
+    if (totalEl) totalEl.textContent = `手 ${total}`;
+    pulseResourceTarget(chip);
+  }
+}
+function applyProductionArrival(fx, grant) {
+  if (productionFx !== fx) return;
+  fx.arrivedTotals[grant.player] = (fx.arrivedTotals[grant.player] || 0) + grant.amount;
+  if (grant.player === S.viewer) fx.arrivedRes[grant.resource] = (fx.arrivedRes[grant.resource] || 0) + grant.amount;
+  updateProductionArrivalDOM(grant);
+}
+async function runProductionToken(fx, grant, delay = 0) {
+  if (productionFx !== fx) return;
+  const hex = S.map.hexes.find(h => h.id === grant.hexId);
+  if (!hex) { applyProductionArrival(fx, grant); return; }
+  const canvasRect = cv.getBoundingClientRect(), boardRect = $('#boardwrap').getBoundingClientRect();
+  const [px, py] = W2S(hex.x, hex.y);
+  const startX = Math.min(Math.max(canvasRect.left + px, boardRect.left + 18), boardRect.right - 18);
+  const startY = Math.min(Math.max(canvasRect.top + py, boardRect.top + 18), boardRect.bottom - 18);
+  const same = fx.grants.filter(g => g.hexId === grant.hexId);
+  const fanStep = innerWidth <= 600 ? 58 : 64;
+  const fan = same.length > 1 ? (same.indexOf(grant) - (same.length - 1) / 2) * fanStep : 0;
+  const x0 = Math.min(Math.max(startX + fan, boardRect.left + 18), boardRect.right - 18);
+  const target = resolveProductionTarget(fx, grant).rect;
+  const dx = target.left + target.width / 2 - x0;
+  const dy = target.top + target.height / 2 - startY;
+  const arc = Math.min(96, Math.max(30, Math.hypot(dx, dy) * .16));
+  const total = PRODUCTION_HOLD_MS + PRODUCTION_FLIGHT_MS, fly = PRODUCTION_HOLD_MS / total;
+  const node = document.createElement('div');
+  node.className = 'resource-token';
+  node.dataset.player = String(grant.player);
+  node.dataset.resource = grant.resource;
+  node.dataset.amount = String(grant.amount);
+  node.dataset.hex = grant.hexId;
+  node.style.left = `${x0}px`; node.style.top = `${startY}px`;
+  node.style.setProperty('--seat-color', S.players[grant.player].color);
+  node.innerHTML = `<img src="/assets/resources/${grant.resource}.webp" alt="" draggable="false"/><b>×${grant.amount}</b><i>${grant.player + 1}</i>`;
+  fx.layer.appendChild(node);
+  fx.tokens.add(node);
+  if (typeof node.animate === 'function' && !prefersReducedMotion()) {
+    const anim = node.animate([
+      { offset: 0, transform: 'translate(-50%,-50%) translate(0px,0px) scale(.3)', opacity: 0 },
+      { offset: .12, transform: 'translate(-50%,-50%) translate(0px,-4px) scale(1.08)', opacity: 1 },
+      { offset: .28, transform: 'translate(-50%,-50%) translate(0px,0px) scale(1)', opacity: 1 },
+      { offset: fly, transform: 'translate(-50%,-50%) translate(0px,0px) scale(1)', opacity: 1, easing: 'cubic-bezier(.25,.7,.3,1)' },
+      { offset: fly + (1 - fly) * .42, transform: `translate(-50%,-50%) translate(${dx * .62}px, ${dy * .62 - arc}px) scale(.74)`, opacity: 1 },
+      { offset: 1, transform: `translate(-50%,-50%) translate(${dx}px, ${dy}px) scale(.35)`, opacity: .15 }
+    ], { duration: total, delay, easing: 'linear', fill: 'forwards' });
+    await anim.finished.catch(() => {});
+  } else {
+    await new Promise(resolve => setTimeout(resolve, total + delay));
+  }
+  if (productionFx !== fx) return;
+  node.remove(); fx.tokens.delete(node);
+  applyProductionArrival(fx, grant);
+}
+function finishProductionMotion(fx) {
+  if (productionFx !== fx) return;
+  productionFx = null;
+  fx.layer?.remove();
+  fx.layer = null;
+  fx.tokens.clear();
+  if (productionRail) {
+    clearTimeout(productionRailHideTimer);
+    productionRailHideTimer = setTimeout(() => {
+      productionRailHideTimer = 0;
+      if (productionRail) removeProductionRail(false);
+    }, 900);
+  }
+}
+function launchNextProductionTokens(fx) {
+  if (productionFx !== fx || !fx.started) return;
+  let stagger = 0;
+  while (fx.active < PRODUCTION_MAX_CONCURRENT && fx.queue.length) {
+    const grant = fx.queue.shift();
+    const delay = stagger++ * PRODUCTION_STAGGER_MS;
+    fx.active += 1;
+    runProductionToken(fx, grant, delay).finally(() => {
+      if (productionFx !== fx) return;
+      fx.active -= 1;
+      if (fx.queue.length) launchNextProductionTokens(fx);
+      else if (fx.active === 0) finishProductionMotion(fx);
+    });
+  }
+  if (!fx.queue.length && fx.active === 0) finishProductionMotion(fx);
+}
 
 function renderHeader() {
   const stamp = S.dice?.when ?? null;
@@ -610,6 +891,7 @@ function renderPlayerCards() {
   const order = active < 0 ? seats : [active, ...seats.filter(i => i !== active)];
   order.forEach((i, position) => {
     const p = S.players[i];
+    const total = displayTotal(i);
     const card = cards.get(i) || document.createElement('div');
     card.className = `pcard${i === active ? ' cur' : ''}`;
     card.dataset.playerIndex = i;
@@ -622,8 +904,8 @@ function renderPlayerCards() {
         <div title="最长连续道路"><span>${icon('road')}道路</span><strong>${p.roadLength ?? p.roads}</strong></div>
         <div title="仅统计主动打出骑士卡后的成功移动；掷出 7 不计入"><span>${icon('knight')}骑士</span><strong>${p.robberMoves ?? 0}</strong></div>
       </div>
-      <div class="pcard-inventory"><span title="资源手牌数量">手 ${p.total}</span><span title="发展卡数量">卡 ${p.devCount}</span>${p.needDiscard ? '<span title="等待弃牌">弃</span>' : ''}</div>
-      <div class="pcard-details"><span>已建道路 ${p.roads}</span><span>骑士出牌 ${p.knightsPlayed || 0}</span><span>手牌 ${p.total}</span><span>${p.needDiscard ? '待弃牌' : `发展卡 ${p.devCount}`}</span></div>
+      <div class="pcard-inventory"><span title="资源手牌数量">手 ${total}</span><span title="发展卡数量">卡 ${p.devCount}</span>${p.needDiscard ? '<span title="等待弃牌">弃</span>' : ''}</div>
+      <div class="pcard-details"><span>已建道路 ${p.roads}</span><span>骑士出牌 ${p.knightsPlayed || 0}</span><span>手牌 ${total}</span><span>${p.needDiscard ? '待弃牌' : `发展卡 ${p.devCount}`}</span></div>
       <div class="score-track"><span style="width:${Math.min(100,p.vp/S.settings.targetVP*100)}%"></span></div>`;
     if (list.children[position] !== card) list.insertBefore(card, list.children[position] || null);
   });
@@ -654,7 +936,8 @@ function renderBotProgress() {
 }
 function renderHand() {
   const m = me();
-  $('#handTray').innerHTML = m ? `<div class="hand-label"><span class="eyebrow">你的资源</span><b>${m.total}<small>张手牌</small></b></div>${RES.map(r => `<div class="hand-card res-${r} ${m.res[r] ? '' : 'empty'}" title="${CN[r]} ${m.res[r]} 张"><span class="hand-count">${m.res[r]}</span>${resourceIcon(r)}<span class="hand-card-name">${CN[r]}</span></div>`).join('')}<button class="hand-dev" onclick="openCards()" aria-label="查看我的发展卡"><img class="hand-dev-art" src="/assets/ui/dev-card-back.webp" alt="" aria-hidden="true"/><strong>${m.devCount}</strong><span>发展卡</span></button>` : '<span class="waitmsg">你正在观战 · 资源手牌仅对持有者可见</span>';
+  const total = m ? displayTotal(S.viewer) : 0;
+  $('#handTray').innerHTML = m ? `<div class="hand-label"><span class="eyebrow">你的资源</span><b>${total}<small>张手牌</small></b></div>${RES.map(r => { const n = displayOwnRes(r); return `<div class="hand-card res-${r} ${n ? '' : 'empty'}" title="${CN[r]} ${n} 张"><span class="hand-count">${n}</span>${resourceIcon(r)}<span class="hand-card-name">${CN[r]}</span></div>`; }).join('')}<button class="hand-dev" onclick="openCards()" aria-label="查看我的发展卡"><img class="hand-dev-art" src="/assets/ui/dev-card-back.webp" alt="" aria-hidden="true"/><strong>${m.devCount}</strong><span>发展卡</span></button>` : '<span class="waitmsg">你正在观战 · 资源手牌仅对持有者可见</span>';
 }
 for (const dock of [$('#handTray'), $('#actionbar')]) {
   const items = () => dock.querySelectorAll('.hand-card,.hand-dev,.abtn');

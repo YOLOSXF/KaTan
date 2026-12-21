@@ -3572,3 +3572,168 @@ body:has(#game.spectating) #offerBar { bottom:84px; }
 @media(max-height:500px) and (orientation:landscape) and (max-width:1000px) {
   .hand-dev-art { height:16px; }
 }
+
+/* ---------- 掷骰资源产出动效 ---------- */
+
+.resource-fx-layer {
+  position:fixed;
+  inset:0;
+  z-index:35;
+  overflow:hidden;
+  pointer-events:none;
+}
+
+.resource-token {
+  position:fixed;
+  left:0;
+  top:0;
+  width:64px;
+  height:64px;
+  display:grid;
+  place-items:center;
+  border:2px solid var(--seat-color,#fff);
+  border-radius:50%;
+  background:radial-gradient(circle at 38% 30%,#fffdf3 0,#f7edd2 74%,#eddcae 100%);
+  box-shadow:0 8px 22px #1a35304d,0 0 0 4px #ffffffa8,inset 0 0 0 2px #ffffff99;
+  pointer-events:none;
+  opacity:0;
+  will-change:transform,opacity;
+}
+
+.resource-token img {
+  display:block;
+  width:46px;
+  height:46px;
+  object-fit:contain;
+  pointer-events:none;
+  user-select:none;
+  -webkit-user-drag:none;
+}
+
+.resource-token b {
+  position:absolute;
+  top:-6px;
+  right:-7px;
+  min-width:25px;
+  padding:1px 5px;
+  border:1px solid #c8a86b;
+  border-radius:999px;
+  background:#fff8e6f5;
+  color:#6a4e28;
+  font:700 12px/1.45 -apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;
+  text-align:center;
+  box-shadow:0 2px 5px #30240f2e;
+}
+
+.resource-token i {
+  position:absolute;
+  left:-7px;
+  bottom:-6px;
+  display:grid;
+  place-items:center;
+  width:22px;
+  height:22px;
+  border:2px solid #fffdf2;
+  border-radius:50%;
+  background:var(--seat-color,#6f8b75);
+  color:#fffdf4;
+  font:700 10px/1 -apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;
+  font-style:normal;
+  box-shadow:0 2px 5px #1f2e2438;
+}
+
+.production-rail {
+  position:fixed;
+  left:50%;
+  top:80px;
+  z-index:34;
+  transform:translateX(-50%);
+  max-width:calc(100vw - 18px);
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  flex-wrap:wrap;
+  gap:5px;
+  padding:6px 8px;
+  border:1px solid #f6ecd5e0;
+  border-radius:16px;
+  background:#153d3c9e;
+  box-shadow:0 10px 26px #12333259;
+  color:#fffdf3;
+  pointer-events:none;
+  -webkit-backdrop-filter:blur(5px);
+  backdrop-filter:blur(5px);
+}
+
+.production-rail-title {
+  flex:none;
+  padding:1px 4px;
+  color:#fff2cf;
+  font-size:9px;
+  letter-spacing:1px;
+  white-space:nowrap;
+}
+
+.prod-chip {
+  display:flex;
+  align-items:center;
+  gap:4px;
+  flex:none;
+  max-width:170px;
+  padding:3px 8px 3px 4px;
+  border:1px solid #ffffff70;
+  border-radius:999px;
+  background:#fffdf2eb;
+  color:#5c6a55;
+  box-shadow:0 2px 3px #10333524;
+  font-size:10px;
+  line-height:1.3;
+  white-space:nowrap;
+}
+
+.prod-seat {
+  display:grid;
+  place-items:center;
+  width:18px;
+  height:18px;
+  flex:none;
+  border-radius:50%;
+  background:var(--seat-color,#6f8b75);
+  color:#fffdf4;
+  font-size:9px;
+  font-weight:700;
+  font-style:normal;
+}
+
+.prod-chip-name {
+  max-width:78px;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  color:#425f50;
+  font-weight:600;
+}
+
+.prod-chip b {
+  color:#7e5e30;
+  font-size:10px;
+  font-weight:700;
+}
+
+@media(max-width:600px) {
+  .resource-token { width:56px; height:56px; }
+  .resource-token img { width:40px; height:40px; }
+  .resource-token b { min-width:22px; padding:1px 4px; font-size:11px; }
+  .resource-token i { width:20px; height:20px; font-size:9px; }
+  .production-rail { gap:4px; padding:5px 6px; border-radius:14px; }
+  .production-rail-title { font-size:8px; letter-spacing:.5px; }
+  .prod-chip { max-width:132px; gap:3px; padding:2px 6px 2px 3px; font-size:9px; }
+  .prod-seat { width:16px; height:16px; font-size:8px; }
+  .prod-chip-name { max-width:54px; }
+  .prod-chip b { font-size:9px; }
+}
+
+@media(max-width:360px) {
+  .production-rail-title { display:none; }
+  .prod-chip { max-width:112px; }
+  .prod-chip-name { max-width:42px; }
+}

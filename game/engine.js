@@ -186,6 +186,7 @@ export function createGame(settings) {
     stealFrom: [], pendingStealer: null,
     roadBuildLeft: 0, devPlayedTurn: null, longest: { holder: null, len: 0 }, army: { holder: null, count: 0 },
     offer: null, winner: null, log: [], events: [], eventSeq: 0, pendingStealEvent: null, turn: 1,
+    production: null,
   };
   for (const p of players) for (const r of RES) g.bank[r] -= p.res[r];
   addLog(g, null, `游戏开始：${({ small: '小地图', medium: '中地图', large: '大地图', epic: '超大大陆', twin: '双岛地峡' })[mapSize] || '小地图'} ${map.hexes.length} 块 · ${targetVP} 分获胜`);
@@ -390,10 +391,11 @@ function doRoll(g, pi) {
     g.discardQueue = g.players.map((q, i) => [q, i]).filter(([q]) => total(q) > 7).map(([, i]) => i);
     g.needMoveRobber = true;
     g.robberByKnight = false;
+    g.production = { when: g.dice.when, roll: s, grants: [] };
     if (g.discardQueue.length) addLog(g, null, g.discardQueue.map(i => tradePlayerName(g, i)).join('、') + ' 手牌超过 7 张，需弃掉一半');
   } else {
     addLog(g, p, `掷出 ${a} + ${b} = ${s}`);
-    produce(g, s);
+    g.production = { when: g.dice.when, roll: s, grants: produce(g, s) };
   }
   checkWin(g);
   return null;
@@ -401,13 +403,21 @@ function doRoll(g, pi) {
 export function produce(g, n) {
   // Compute everyone's entitlement before mutating the shared bank.
   const payouts = g.players.map(() => Object.fromEntries(RES.map(r => [r, 0])));
+  const claims = [];
   for (const h of g.map.hexes) {
     if (h.number !== n || h.id === g.map.robber || h.resource === 'desert') continue;
+    const perPlayer = new Map();
     for (const v of g.map.vertices) if (v.hexes.includes(h.id)) g.players.forEach((p, i) => {
-      payouts[i][h.resource] += p.settlements.includes(v.id) ? 1 : p.cities.includes(v.id) ? 2 : 0;
+      const amount = p.settlements.includes(v.id) ? 1 : p.cities.includes(v.id) ? 2 : 0;
+      if (amount) {
+        payouts[i][h.resource] += amount;
+        perPlayer.set(i, (perPlayer.get(i) || 0) + amount);
+      }
     });
+    for (const [player, amount] of perPlayer) claims.push({ player, hexId: h.id, resource: h.resource, amount });
   }
   const notes = [];
+  const grants = [];
   for (const r of RES) {
     const recipients = payouts.map((p, i) => ({ i, amount: p[r] })).filter(p => p.amount);
     const needed = recipients.reduce((n, p) => n + p.amount, 0);
@@ -419,10 +429,19 @@ export function produce(g, n) {
     for (const { i, amount } of recipients) {
       const paid = Math.min(amount, g.bank[r]);
       g.players[i].res[r] += paid; g.bank[r] -= paid; distributed += paid;
+      let remaining = paid;
+      for (const claim of claims) {
+        if (remaining <= 0) break;
+        if (claim.player !== i || claim.resource !== r) continue;
+        const give = Math.min(claim.amount, remaining);
+        if (give > 0) grants.push({ player: i, hexId: claim.hexId, resource: r, amount: give });
+        remaining -= give;
+      }
     }
     if (distributed) notes.push(`${RES_CN[r]}×${distributed}`);
   }
   if (notes.length) addLog(g, null, `产出：${notes.join('、')}`);
+  return grants;
 }
 function stealRandomOne(g, to, from) {
   const hand = [];
@@ -770,6 +789,7 @@ export function serialize(g, viewerId) {
     players, viewer: vi, current: g.current, rolled: g.rolled,
     eventPending: !!(g.discardQueue.length || g.needMoveRobber || g.stealFrom.length),
     dice: g.dice, tally: g.tally, deckLeft: g.deck.length,
+    production: g.production ? { when: g.production.when, roll: g.production.roll, grants: g.production.grants } : null,
     offer: g.offer ? { from: g.offer.from, fromName: tradePlayerName(g, g.offer.from), fromColor: g.players[g.offer.from].color, give: g.offer.give, want: g.offer.want, targets: g.offer.targets } : null,
     longest: { ...g.longest, name: g.longest.holder != null ? tradePlayerName(g, g.longest.holder) : null },
     army: { ...g.army, name: g.army.holder != null ? tradePlayerName(g, g.army.holder) : null },

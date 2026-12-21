@@ -329,6 +329,98 @@ try{
   await screenshot('terrain-highlights');
   await run(`S=${JSON.stringify(smallHighlightState)};S.phase='play';S.dice={a:2,b:3,when:Date.now()};S.rolled=true;S.current=S.viewer;S.legal=null;S.needMoveRobber=false;S.eventPending=false;render()`);
   await screenshot('terrain-dice-highlight');
+  // 掷骰产出：资源先从来源地块放大，再按玩家飞向手牌、玩家卡或移动端收益条。
+  await viewport(1440,960);
+  const prodGame=createGame({mapSize:'small',targetVP:10,startBonus:'none',playerNames:['海岸旅人','地图对手','贸易对手']});
+  const prodBase=serialize(prodGame,prodGame.players[0].id);
+  Object.assign(prodBase,{phase:'play',rolled:false,dice:null,production:null,current:0,eventPending:false,legal:null,roadBuildLeft:0,winner:null});
+  prodBase.players[0].res={wood:1,brick:2,sheep:0,wheat:0,ore:1};prodBase.players[0].total=4;
+  prodBase.players[0].needDiscard=false;prodBase.players[1].needDiscard=false;prodBase.players[2].needDiscard=false;
+  prodBase.players[1].total=2;prodBase.players[2].total=0;
+  const prodHexes=prodBase.map.hexes.filter(h=>h.resource!=='desert');
+  const prodHexA=prodHexes[0],prodHexB=prodHexes[1];
+  const prodAfter=structuredClone(prodBase);
+  prodAfter.rolled=true;prodAfter.dice={a:2,b:3,when:Date.now()+10000};
+  prodAfter.production={when:prodAfter.dice.when,roll:5,grants:[
+    {player:0,hexId:prodHexA.id,resource:prodHexA.resource,amount:1},
+    {player:1,hexId:prodHexA.id,resource:prodHexA.resource,amount:2},
+    {player:2,hexId:prodHexB.id,resource:prodHexB.resource,amount:1},
+  ]};
+  prodAfter.players[0].res[prodHexA.resource]++;prodAfter.players[0].total+=1;
+  prodAfter.players[1].total+=2;prodAfter.players[2].total+=1;
+  await run(`ws.onmessage({data:JSON.stringify({type:'state',state:${JSON.stringify(prodBase)}})})`);
+  await run(`ws.onmessage({data:JSON.stringify({type:'state',state:${JSON.stringify(prodAfter)}})})`);
+  assert.equal(await run("productionFx?.started===true"),false,'resource animation waits for the dice to return');
+  assert.equal(await run(`$('#handTray .hand-card.res-${prodHexA.resource} .hand-count').textContent`),String(prodBase.players[0].res[prodHexA.resource]),'hand count stays at the pre-roll value during dice animation');
+  assert.equal(await run(`document.querySelector('#playerCards .pcard[data-player-index="1"] .pcard-details span:nth-child(3)').textContent`),`手牌 ${prodBase.players[1].total}`);
+  await until("document.querySelectorAll('.resource-token').length===3",15000);
+  const prodTokens=await run("[...document.querySelectorAll('.resource-token')].map(t=>({player:t.dataset.player,resource:t.dataset.resource,amount:t.dataset.amount}))");
+  assert.deepEqual(prodTokens.slice().sort((a,b)=>a.player.localeCompare(b.player)),[
+    {player:'0',resource:prodHexA.resource,amount:'1'},
+    {player:'1',resource:prodHexA.resource,amount:'2'},
+    {player:'2',resource:prodHexB.resource,amount:'1'},
+  ]);
+  assert.equal(await run("getComputedStyle(document.querySelector('.resource-token b')).fontWeight"),'700');
+  assert.equal(await run(`$('#handTray .hand-card.res-${prodHexA.resource} .hand-count').textContent`),String(prodBase.players[0].res[prodHexA.resource]),'hand count still waits for the resource to arrive');
+  await screenshot('resource-gain-desktop');
+  await pause(420);await screenshot('resource-gain-fly-desktop');
+  await until('productionFx===null',10000);
+  assert.equal(await run("document.querySelectorAll('.resource-token').length"),0,'flying tokens are removed after landing');
+  assert.equal(await run(`$('#handTray .hand-card.res-${prodHexA.resource} .hand-count').textContent`),String(prodAfter.players[0].res[prodHexA.resource]),'self hand count increments when the resource arrives');
+  assert.equal(await run("$('#handTray .hand-label b').firstChild.textContent"),String(prodAfter.players[0].total));
+  assert.equal(await run(`document.querySelector('#playerCards .pcard[data-player-index="1"] .pcard-details span:nth-child(3)').textContent`),`手牌 ${prodAfter.players[1].total}`,'other player card count increments when its resource arrives');
+  assert.equal(await run(`document.querySelector('#playerCards .pcard[data-player-index="2"] .pcard-details span:nth-child(3)').textContent`),`手牌 ${prodAfter.players[2].total}`);
+  assert.match(await run("$('#productionAnnounce').textContent"),/资源产出/,'screen readers receive a public production summary');
+  // 移动端：自己的资源飞入手牌，其他玩家的资源飞向顶部临时收益条。
+  const railAfter=structuredClone(prodAfter);
+  railAfter.rolled=false;railAfter.rolled=true;
+  railAfter.dice={a:1,b:3,when:railAfter.dice.when+1000};
+  railAfter.production={when:railAfter.dice.when,roll:4,grants:[
+    {player:0,hexId:prodHexB.id,resource:prodHexB.resource,amount:1},
+    {player:1,hexId:prodHexA.id,resource:prodHexA.resource,amount:1},
+    {player:2,hexId:prodHexB.id,resource:prodHexB.resource,amount:2},
+  ]};
+  railAfter.players[0].res[prodHexB.resource]++;railAfter.players[0].total+=1;
+  railAfter.players[1].total+=1;railAfter.players[2].total+=2;
+  await viewport(390,844,true);
+  await run(`ws.onmessage({data:JSON.stringify({type:'state',state:${JSON.stringify(railAfter)}})})`);
+  await until("document.querySelectorAll('.resource-token').length===3",15000);
+  assert.equal(await run("!!document.querySelector('#productionRail')"),true,'mobile shows the temporary production rail');
+  assert.deepEqual(await run("[...document.querySelectorAll('#productionRail .prod-chip')].map(c=>c.dataset.playerIndex)"),['1','2'],'mobile rail only lists other players; self still flies to the hand');
+  assert.equal(await run(`$('#handTray .hand-card.res-${prodHexB.resource} .hand-count').textContent`),String(prodAfter.players[0].res[prodHexB.resource]),'mobile self hand still waits for arrival');
+  await pause(180);await screenshot('resource-gain-mobile');
+  await until('productionFx===null',10000);
+  assert.equal(await run(`$('#handTray .hand-card.res-${prodHexB.resource} .hand-count').textContent`),String(railAfter.players[0].res[prodHexB.resource]));
+  assert.equal(await run("$('#productionRail .prod-chip[data-player-index=\"1\"] b').textContent"),`手 ${railAfter.players[1].total}`);
+  assert.equal(await run("$('#productionRail .prod-chip[data-player-index=\"2\"] b').textContent"),`手 ${railAfter.players[2].total}`);
+  await until("!document.querySelector('#productionRail')",5000);
+  assert.equal(await run("document.querySelectorAll('.resource-token').length"),0);
+  // 新状态到来时取消尚未完成的资源动画，并直接对齐最新数量。
+  const cancelAfter=structuredClone(railAfter);
+  cancelAfter.dice={a:2,b:4,when:cancelAfter.dice.when+1000};
+  cancelAfter.production={when:cancelAfter.dice.when,roll:6,grants:[
+    {player:0,hexId:prodHexA.id,resource:prodHexA.resource,amount:2},
+    {player:1,hexId:prodHexB.id,resource:prodHexB.resource,amount:1},
+  ]};
+  cancelAfter.players[0].res[prodHexA.resource]+=2;cancelAfter.players[0].total+=2;cancelAfter.players[1].total+=1;
+  await run(`ws.onmessage({data:JSON.stringify({type:'state',state:${JSON.stringify(cancelAfter)}})})`);
+  await until("document.querySelectorAll('.resource-token').length===2",15000);
+  await run(`ws.onmessage({data:JSON.stringify({type:'state',state:${JSON.stringify(cancelAfter)}})})`);
+  assert.equal(await run('productionFx'),null,'a new state cancels pending resource animation');
+  assert.equal(await run("document.querySelectorAll('.resource-token').length"),0);
+  assert.equal(await run(`$('#handTray .hand-card.res-${prodHexA.resource} .hand-count').textContent`),String(cancelAfter.players[0].res[prodHexA.resource]),'cancelled animation snaps to authoritative counts');
+  // 减少动态效果时完全跳过资源飞行动画，数字直接更新。
+  await call('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  const reducedProd=structuredClone(cancelAfter);
+  reducedProd.dice={a:2,b:2,when:reducedProd.dice.when+1000};
+  reducedProd.production={when:reducedProd.dice.when,roll:4,grants:[{player:0,hexId:prodHexA.id,resource:prodHexA.resource,amount:1}]};
+  reducedProd.players[0].res[prodHexA.resource]+=1;reducedProd.players[0].total+=1;
+  await run(`ws.onmessage({data:JSON.stringify({type:'state',state:${JSON.stringify(reducedProd)}})})`);
+  assert.equal(await run('productionFx'),null,'reduced motion skips resource animation');
+  assert.equal(await run("document.querySelectorAll('.resource-token').length"),0);
+  assert.equal(await run(`$('#handTray .hand-card.res-${prodHexA.resource} .hand-count').textContent`),String(reducedProd.players[0].res[prodHexA.resource]),'reduced motion updates counts immediately');
+  await call('Emulation.setEmulatedMedia',{features:[]});
+  await viewport(1440,960);
   const crowded=createGame({mapSize:'large',targetVP:10,startBonus:'none',playerNames:Array.from({length:8},(_,i)=>'开拓者 '+(i+1))});
   while(crowded.phase==='setup') {
     const index=serialize(crowded,null).legal.setupPlayer,id=crowded.players[index].id;
@@ -409,7 +501,7 @@ try{
   await until("typeof S!=='undefined'&&S?.viewer===0");
   assert.equal(await run('myToken'),originalToken,'normal room link resumes the player seat');
   assert.deepEqual(errors,[],'browser runtime errors');
-  console.log(JSON.stringify({passed:true,canvasClicks,players:3,touchChecks:['setup-confirm','pinch-with-pan','single-finger-pan','tap-after-pinch','discard-cards','trade-stepper'],viewports:['1440×960','390×844','320×844','320×568','768×844','844×390'],featureChecks:['trade-inventory','unavailable-reasons','sidebar-eight-players','turn-card-sort-motion','dock-hover','ai-only-room','mixed-room-eight','per-seat-difficulty','role-switch-reload','lobby-watch','spectator-token-isolation','spectator-host-reload','dice-roll-center-return','dice-roll-dedup','dice-roll-cancel','dice-roll-reduced-motion','watercolor-terrain-art','watercolor-ocean-background','watercolor-resource-icons','watercolor-dev-cards','dev-card-hover-longpress'],terrainDrawMs,screenshots:output,browserErrors:errors},null,2));
+  console.log(JSON.stringify({passed:true,canvasClicks,players:3,touchChecks:['setup-confirm','pinch-with-pan','single-finger-pan','tap-after-pinch','discard-cards','trade-stepper'],viewports:['1440×960','390×844','320×844','320×568','768×844','844×390'],featureChecks:['trade-inventory','unavailable-reasons','sidebar-eight-players','turn-card-sort-motion','dock-hover','ai-only-room','mixed-room-eight','per-seat-difficulty','role-switch-reload','lobby-watch','spectator-token-isolation','spectator-host-reload','dice-roll-center-return','dice-roll-dedup','dice-roll-cancel','dice-roll-reduced-motion','watercolor-terrain-art','watercolor-ocean-background','watercolor-resource-icons','watercolor-dev-cards','dev-card-hover-longpress','resource-gain-animation'],terrainDrawMs,screenshots:output,browserErrors:errors},null,2));
 } finally {
   socket?.terminate();chrome.kill();server.kill();
   await pause(200);try{fs.rmSync(profile,{recursive:true,force:true});}catch{}
