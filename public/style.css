@@ -709,14 +709,22 @@ input[type=checkbox] {
 }
 
 .board-caption .eyebrow {
-  color:#467c77;
+  color:#fffcef;
   font-size:10px;
   letter-spacing:3px;
+  text-shadow:0 1px 4px #0c3545b8;
 }
 
 #boardSubtitle {
   font-size:10px;
-  color:#769995;
+  color:#f4faf1;
+  text-shadow:0 1px 4px #0c3545b0;
+}
+
+#gameDuration {
+  color:#fffdf0;
+  font-weight:600;
+  text-shadow:0 1px 4px #0c3545b8;
 }
 
 #hint {

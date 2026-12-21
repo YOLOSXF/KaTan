@@ -992,6 +992,37 @@ const terrainImages = Object.fromEntries([...RES, 'desert'].map(r => {
   img.src = `/assets/terrain/${r}.webp`;
   return [r, img];
 }));
+const oceanImage = new Image();
+let oceanLayer = null;
+oceanImage.decoding = 'async';
+oceanImage.onload = () => { oceanLayer = null; if (S) drawBoard(); };
+oceanImage.src = '/assets/terrain/ocean.webp';
+
+function getOceanLayer(w, hgt, dpr) {
+  const ready = !!(oceanImage.complete && oceanImage.naturalWidth);
+  if (oceanLayer && oceanLayer.w === w && oceanLayer.h === hgt && oceanLayer.dpr === dpr && oceanLayer.ready === ready) return oceanLayer.canvas;
+  const layer = document.createElement('canvas');
+  layer.width = Math.max(1, Math.round(w * dpr));
+  layer.height = Math.max(1, Math.round(hgt * dpr));
+  const g = layer.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (ready) {
+    const iw = oceanImage.naturalWidth, ih = oceanImage.naturalHeight;
+    const scale = Math.max(w / iw, hgt / ih);
+    const dw = iw * scale, dh = ih * scale;
+    g.drawImage(oceanImage, (w - dw) / 2, (hgt - dh) / 2, dw, dh);
+    g.fillStyle = 'rgba(238,244,237,.58)';
+    g.fillRect(0, 0, w, hgt);
+  } else {
+    const sea = g.createLinearGradient(0, 0, w, hgt);
+    sea.addColorStop(0, '#e4eeea'); sea.addColorStop(.5, '#dcece7'); sea.addColorStop(1, '#ceded8');
+    g.fillStyle = sea; g.fillRect(0, 0, w, hgt);
+    g.fillStyle = 'rgba(52,107,94,.08)';
+    for (let x=18; x<w; x+=26) for(let y=18; y<hgt; y+=26) { g.beginPath();g.arc(x,y,.8,0,Math.PI*2);g.fill(); }
+  }
+  oceanLayer = { w, h: hgt, dpr, ready, canvas: layer };
+  return layer;
+}
 
 // Derive piece shading from the actual player color, keeping canvas and UI consistent.
 const srOf = color => {
@@ -1102,11 +1133,7 @@ function drawBoard() {
   buildGeom();
   if (needResizeFit) { fitBoard(); needResizeFit = false; }
   else preserveBoardViewOnResize();
-  const sea = ctx.createLinearGradient(0, 0, w, hgt);
-  sea.addColorStop(0, '#e4eeea'); sea.addColorStop(.5, '#dcece7'); sea.addColorStop(1, '#ceded8');
-  ctx.fillStyle = sea; ctx.fillRect(0, 0, w, hgt);
-  ctx.fillStyle = 'rgba(52,107,94,.08)';
-  for (let x=18; x<w; x+=26) for(let y=18; y<hgt; y+=26) { ctx.beginPath();ctx.arc(x,y,.8,0,Math.PI*2);ctx.fill(); }
+  ctx.drawImage(getOceanLayer(w, hgt, dpr), 0, 0, w, hgt);
   const s = view.scale, k = s / 202, T = targets();
   const pulse = matchMedia('(prefers-reduced-motion: reduce)').matches ? .7 : .65 + .35 * Math.sin(Date.now()/380);
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
