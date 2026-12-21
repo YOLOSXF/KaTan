@@ -160,7 +160,10 @@ function connect(code, password = '') {
     }
     else if (m.type === 'state') {
       const previous = S;
-      cancelResourceMotion(false);
+      const keepProduction = !!(productionFx && previous && previous.id === m.state.id
+        && productionFx.gameId === m.state.id && productionFx.diceWhen === m.state.dice?.when
+        && m.state.winner == null);
+      if (!keepProduction) cancelResourceMotion(false);
       if ((S && S.id !== m.state.id) || m.state.winner != null) botProgress = null;
       actionPending = false;
       if (S && (S.id !== m.state.id || S.current !== m.state.current || m.state.eventPending)) {
@@ -572,16 +575,18 @@ matchMedia('(prefers-reduced-motion: reduce)').addEventListener?.('change', even
 function displayOwnRes(r) {
   if (!S || S.viewer < 0) return 0;
   const own = S.players[S.viewer];
-  if (productionFx && productionFx.gameId === S.id && productionFx.baseOwnRes) {
-    return (productionFx.baseOwnRes[r] ?? own.res?.[r] ?? 0) + (productionFx.arrivedRes[r] || 0);
+  if (productionFx && productionFx.gameId === S.id) {
+    const pending = (productionFx.ownResGranted?.[r] || 0) - (productionFx.arrivedRes?.[r] || 0);
+    return Math.max(0, (own.res?.[r] ?? 0) - pending);
   }
   return own.res?.[r] ?? 0;
 }
 function displayTotal(i) {
   const p = S?.players?.[i];
   if (!p) return 0;
-  if (productionFx && productionFx.gameId === S.id && Number.isFinite(productionFx.baseTotals[i])) {
-    return productionFx.baseTotals[i] + (productionFx.arrivedTotals[i] || 0);
+  if (productionFx && productionFx.gameId === S.id) {
+    const pending = (productionFx.totalsGranted?.[i] || 0) - (productionFx.arrivedTotals?.[i] || 0);
+    return Math.max(0, p.total - pending);
   }
   return p.total;
 }
@@ -598,11 +603,14 @@ function queueProductionMotion(previous, next) {
   const hexOrder = new Map(next.map.hexes.map((h, i) => [h.id, i]));
   grants.sort((a, b) => (hexOrder.get(a.hexId) - hexOrder.get(b.hexId)) || a.player - b.player);
   const viewer = next.viewer;
-  const prevPlayer = viewer >= 0 ? previous.players[viewer] : null;
+  const totalsGranted = next.players.map(() => 0);
+  const ownResGranted = Object.fromEntries(RES.map(r => [r, 0]));
+  for (const g of grants) {
+    totalsGranted[g.player] += g.amount;
+    if (g.player === viewer) ownResGranted[g.resource] += g.amount;
+  }
   productionFx = {
-    gameId: next.id, diceWhen: next.dice.when, grants,
-    baseTotals: previous.players.map(p => p.total),
-    baseOwnRes: prevPlayer?.res ? { ...prevPlayer.res } : null,
+    gameId: next.id, diceWhen: next.dice.when, grants, totalsGranted, ownResGranted,
     arrivedTotals: next.players.map(() => 0),
     arrivedRes: Object.fromEntries(RES.map(r => [r, 0])),
     queue: [], active: 0, started: false, tokens: new Set(), layer: null, usesRail: false,

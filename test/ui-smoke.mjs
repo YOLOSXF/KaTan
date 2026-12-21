@@ -353,6 +353,11 @@ try{
   assert.equal(await run("productionFx?.started===true"),false,'resource animation waits for the dice to return');
   assert.equal(await run(`$('#handTray .hand-card.res-${prodHexA.resource} .hand-count').textContent`),String(prodBase.players[0].res[prodHexA.resource]),'hand count stays at the pre-roll value during dice animation');
   assert.equal(await run(`document.querySelector('#playerCards .pcard[data-player-index="1"] .pcard-details span:nth-child(3)').textContent`),`手牌 ${prodBase.players[1].total}`);
+  // 其他玩家或 AI 在掷骰后很快继续行动，同一次掷骰的后续状态不能取消已排队的产出动画。
+  const prodCont=structuredClone(prodAfter);
+  prodCont.players[1].total+=1;
+  await run(`ws.onmessage({data:JSON.stringify({type:'state',state:${JSON.stringify(prodCont)}})})`);
+  assert.equal(await run("!!productionFx && productionFx.started===false"),true,'same-roll follow-up state keeps pending production');
   await until("document.querySelectorAll('.resource-token').length===3",15000);
   const prodTokens=await run("[...document.querySelectorAll('.resource-token')].map(t=>({player:t.dataset.player,resource:t.dataset.resource,amount:t.dataset.amount}))");
   assert.deepEqual(prodTokens.slice().sort((a,b)=>a.player.localeCompare(b.player)),[
@@ -368,11 +373,11 @@ try{
   assert.equal(await run("document.querySelectorAll('.resource-token').length"),0,'flying tokens are removed after landing');
   assert.equal(await run(`$('#handTray .hand-card.res-${prodHexA.resource} .hand-count').textContent`),String(prodAfter.players[0].res[prodHexA.resource]),'self hand count increments when the resource arrives');
   assert.equal(await run("$('#handTray .hand-label b').firstChild.textContent"),String(prodAfter.players[0].total));
-  assert.equal(await run(`document.querySelector('#playerCards .pcard[data-player-index="1"] .pcard-details span:nth-child(3)').textContent`),`手牌 ${prodAfter.players[1].total}`,'other player card count increments when its resource arrives');
+  assert.equal(await run(`document.querySelector('#playerCards .pcard[data-player-index="1"] .pcard-details span:nth-child(3)').textContent`),`手牌 ${prodCont.players[1].total}`,'other player card count follows the latest state when its resource arrives');
   assert.equal(await run(`document.querySelector('#playerCards .pcard[data-player-index="2"] .pcard-details span:nth-child(3)').textContent`),`手牌 ${prodAfter.players[2].total}`);
   assert.match(await run("$('#productionAnnounce').textContent"),/资源产出/,'screen readers receive a public production summary');
   // 移动端：自己的资源飞入手牌，其他玩家的资源飞向顶部临时收益条。
-  const railAfter=structuredClone(prodAfter);
+  const railAfter=structuredClone(prodCont);
   railAfter.rolled=false;railAfter.rolled=true;
   railAfter.dice={a:1,b:3,when:railAfter.dice.when+1000};
   railAfter.production={when:railAfter.dice.when,roll:4,grants:[
@@ -387,7 +392,7 @@ try{
   await until("document.querySelectorAll('.resource-token').length===3",15000);
   assert.equal(await run("!!document.querySelector('#productionRail')"),true,'mobile shows the temporary production rail');
   assert.deepEqual(await run("[...document.querySelectorAll('#productionRail .prod-chip')].map(c=>c.dataset.playerIndex)"),['1','2'],'mobile rail only lists other players; self still flies to the hand');
-  assert.equal(await run(`$('#handTray .hand-card.res-${prodHexB.resource} .hand-count').textContent`),String(prodAfter.players[0].res[prodHexB.resource]),'mobile self hand still waits for arrival');
+  assert.equal(await run(`$('#handTray .hand-card.res-${prodHexB.resource} .hand-count').textContent`),String(prodCont.players[0].res[prodHexB.resource]),'mobile self hand still waits for arrival');
   await pause(180);await screenshot('resource-gain-mobile');
   await until('productionFx===null',10000);
   assert.equal(await run(`$('#handTray .hand-card.res-${prodHexB.resource} .hand-count').textContent`),String(railAfter.players[0].res[prodHexB.resource]));
@@ -405,14 +410,16 @@ try{
   cancelAfter.players[0].res[prodHexA.resource]+=2;cancelAfter.players[0].total+=2;cancelAfter.players[1].total+=1;
   await run(`ws.onmessage({data:JSON.stringify({type:'state',state:${JSON.stringify(cancelAfter)}})})`);
   await until("document.querySelectorAll('.resource-token').length===2",15000);
-  await run(`ws.onmessage({data:JSON.stringify({type:'state',state:${JSON.stringify(cancelAfter)}})})`);
-  assert.equal(await run('productionFx'),null,'a new state cancels pending resource animation');
+  const cancelledGame=structuredClone(cancelAfter);
+  cancelledGame.id='ui-smoke-production-cancelled';cancelledGame.dice=null;cancelledGame.rolled=false;cancelledGame.production=null;
+  await run(`ws.onmessage({data:JSON.stringify({type:'state',state:${JSON.stringify(cancelledGame)}})})`);
+  assert.equal(await run('productionFx'),null,'a new game cancels pending resource animation');
   assert.equal(await run("document.querySelectorAll('.resource-token').length"),0);
-  assert.equal(await run(`$('#handTray .hand-card.res-${prodHexA.resource} .hand-count').textContent`),String(cancelAfter.players[0].res[prodHexA.resource]),'cancelled animation snaps to authoritative counts');
+  assert.equal(await run(`$('#handTray .hand-card.res-${prodHexA.resource} .hand-count').textContent`),String(cancelledGame.players[0].res[prodHexA.resource]),'cancelled animation snaps to authoritative counts');
   // 减少动态效果时完全跳过资源飞行动画，数字直接更新。
   await call('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
-  const reducedProd=structuredClone(cancelAfter);
-  reducedProd.dice={a:2,b:2,when:reducedProd.dice.when+1000};
+  const reducedProd=structuredClone(cancelledGame);
+  reducedProd.rolled=true;reducedProd.dice={a:2,b:2,when:Date.now()+20000};
   reducedProd.production={when:reducedProd.dice.when,roll:4,grants:[{player:0,hexId:prodHexA.id,resource:prodHexA.resource,amount:1}]};
   reducedProd.players[0].res[prodHexA.resource]+=1;reducedProd.players[0].total+=1;
   await run(`ws.onmessage({data:JSON.stringify({type:'state',state:${JSON.stringify(reducedProd)}})})`);
@@ -478,6 +485,8 @@ try{
   for(let i=3;i>=2;i--){await tapElement('#roomPlayers .remove-bot');await until(`currentRoom.players.length===${i}`);}
   await viewport(390,844,true);await screenshot('ai-room-mobile');await viewport(1440,960);await screenshot('ai-room-desktop');
   await run("$('#startBtn').click()");await until("typeof S!=='undefined'&&S?.phase==='play'",15000);
+  await until("document.querySelectorAll('.resource-token').length>0",20000);
+  await screenshot('ai-resource-gain');
   assert.equal(await run('S.viewer'),-1);assert.equal(await run('S.players.every(p=>p.kind===\'bot\'&&p.res===null)'),true);
   assert.equal(await run("document.querySelectorAll('#playerCards .difficulty-badge').length"),2);
   assert.equal(await run("[...document.querySelectorAll('.pcard .top')].every(top=>{const mid=e=>{const r=e.getBoundingClientRect();return r.top+r.height/2};const y=mid(top.querySelector('.avatar'));return [...top.querySelectorAll('.nm,.difficulty-badge,.turn-status,.vp')].every(e=>Math.abs(mid(e)-y)<=2)})"),true,'player name, difficulty and turn status share one row');

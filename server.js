@@ -27,6 +27,9 @@ const UNCLAIMED_ROOM_MS = Number.isFinite(configuredUnclaimedMs) && configuredUn
   ? Math.floor(configuredUnclaimedMs) : 60000;
 const configuredMaxRooms = Number(process.env.CATAN_MAX_ROOMS || 500);
 const MAX_ROOMS = Number.isInteger(configuredMaxRooms) && configuredMaxRooms > 0 ? configuredMaxRooms : 500;
+const configuredBotRollPauseMs = Number(process.env.CATAN_BOT_ROLL_PAUSE_MS || 3600);
+const BOT_ROLL_PAUSE_MS = Number.isFinite(configuredBotRollPauseMs) && configuredBotRollPauseMs >= 0
+  ? Math.floor(configuredBotRollPauseMs) : 3600;
 const WS_MESSAGE_WINDOW_MS = 1000;
 const WS_MESSAGE_LIMIT = 120;
 if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) throw new Error('PORT 必须是 1–65535 的整数');
@@ -266,10 +269,12 @@ function scheduleBots(room) {
   if (!room.game || room.botBusy || room.botTimer || room.game.winner != null) return;
   const bot = nextBot(room.game, room.players);
   if (!bot) return;
+  const pause = Math.max(0, (room.botRollPauseUntil || 0) - Date.now());
   room.botTimer = setTimeout(() => {
     room.botTimer = null;
+    room.botRollPauseUntil = 0;
     runBot(room, bot).catch((err) => console.error('BOT ERROR:', err.stack));
-  }, 120);
+  }, Math.max(120, pause));
 }
 
 async function runBot(room, bot) {
@@ -309,6 +314,7 @@ async function runBot(room, bot) {
     if (room.game !== game || bot.gamePlayerId !== playerId || (bot.controlEpoch || 0) !== controlEpoch || game.winner != null) return;
     // A slow model response must never accept a replacement offer's different terms.
     if (offer && offer !== game.offer && ['acceptOffer', 'rejectOffer'].includes(action?.type)) return;
+    const diceBefore = game.dice?.when;
     const err = playerAct(game, playerId, action || fallback);
     if (err) {
       if (bot.lastActionError !== err) addLog(game, game.players.find(p => p.id === playerId), `模型动作未执行：${err}，已切换规则建议`, 'bot-fallback');
@@ -337,6 +343,8 @@ async function runBot(room, bot) {
         }
       }
     }
+    // Leave the next bot action until dice + resource-gain feedback has been shown.
+    if (game.dice?.when !== diceBefore) room.botRollPauseUntil = Date.now() + BOT_ROLL_PAUSE_MS;
   } finally {
     room.botBusy = false;
     broadcastBotProgress(room, game, actor, { phase: 'done', runId });
@@ -415,6 +423,7 @@ function handleMsg(ws, raw) {
       if (room.mode !== 'ai-only' || !room.game) return error(ws, '仅支持结束正在进行的 AI 观战对局');
       clearTimeout(room.botTimer); room.botTimer = null;
       clearTimeout(room.offerTimer); room.offerTimer = null; room.timedOffer = null;
+      room.botRollPauseUntil = 0;
       room.game = null;
       for (const player of room.players) player.gamePlayerId = null;
       broadcastRoom(room);
@@ -518,6 +527,7 @@ function handleMsg(ws, raw) {
       const humanPlayers = room.players.filter(p => p.kind === 'human');
       room.game = createGame({ ...room.settings, playerNames: room.players.map(p => p.name), playerKinds: room.players.map(p => p.kind), playerDifficulties: room.players.map(p => p.difficulty) });
       room.players.forEach((p, i) => p.gamePlayerId = room.game.players[i].id);
+      room.botRollPauseUntil = 0;
       addLog(room.game, null, `对局配置：${humanPlayers.length} 名玩家 · ${room.players.filter(p => p.kind === 'bot').length} 个机器人`);
       broadcastRoom(room); broadcast(room);
       break;
@@ -535,6 +545,7 @@ function handleMsg(ws, raw) {
       if (!room.game || room.game.winner == null) return error(ws, '本局还未结束');
       room.game = createGame({ ...room.settings, playerNames: room.players.map(p => p.name), playerKinds: room.players.map(p => p.kind), playerDifficulties: room.players.map(p => p.difficulty) });
       room.players.forEach((p, i) => p.gamePlayerId = room.game.players[i].id);
+      room.botRollPauseUntil = 0;
       broadcast(room);
       break;
     }
