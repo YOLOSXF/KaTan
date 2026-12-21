@@ -774,22 +774,57 @@ function renderOfferBar() {
 }
 
 /* ---------- 弹窗 ---------- */
-let modalFocus = null;
-function closeModal() { modalKind = null; $('#modal').hidden = true; if (modalFocus?.isConnected) modalFocus.focus(); }
-function openModal(html, kind = 'x') { if ($('#modal').hidden) modalFocus = document.activeElement; modalKind = kind; $('#modalCard').innerHTML = html; $('#modal').hidden = false; $('#modalCard').focus({preventScroll:true}); }
+let modalFocus = null, devPress = null;
+function clearDevPress() {
+  if (!devPress) return;
+  clearTimeout(devPress.timer);
+  devPress = null;
+}
+function closeDevCardTips(except = null) {
+  for (const card of document.querySelectorAll('.dev-card.is-explaining')) {
+    if (card !== except) card.classList.remove('is-explaining');
+  }
+}
+function closeModal() { clearDevPress(); closeDevCardTips(); modalKind = null; $('#modal').hidden = true; if (modalFocus?.isConnected) modalFocus.focus(); }
+function openModal(html, kind = 'x') { clearDevPress(); closeDevCardTips(); if ($('#modal').hidden) modalFocus = document.activeElement; modalKind = kind; $('#modalCard').innerHTML = html; $('#modal').hidden = false; $('#modalCard').focus({preventScroll:true}); }
 $('#modal').addEventListener('click', e => { if (e.target.id === 'modal' && modalKind !== 'discard') closeModal(); });
+document.addEventListener('pointerdown', e => {
+  clearDevPress();
+  const art = e.target.closest?.('.dev-card-art');
+  if (!art) { closeDevCardTips(); return; }
+  if (e.pointerType === 'mouse') return;
+  const card = art.closest('.dev-card');
+  if (!card) return;
+  closeDevCardTips(card);
+  devPress = { art, card, x: e.clientX, y: e.clientY, timer: setTimeout(() => {
+    devPress = null;
+    if (!art.isConnected || !card.isConnected) return;
+    const open = !card.classList.contains('is-explaining');
+    closeDevCardTips(card);
+    card.classList.toggle('is-explaining', open);
+    if (open && navigator.vibrate) { try { navigator.vibrate(8); } catch {} }
+  }, 520) };
+}, { passive: true });
+document.addEventListener('pointermove', e => {
+  if (!devPress) return;
+  if (Math.hypot(e.clientX - devPress.x, e.clientY - devPress.y) > 10) clearDevPress();
+}, { passive: true });
+document.addEventListener('pointerup', clearDevPress, { passive: true });
+document.addEventListener('pointercancel', clearDevPress, { passive: true });
+document.addEventListener('contextmenu', e => { if (e.target.closest?.('.dev-card-art')) e.preventDefault(); });
 
 window.openCards = () => {
   if (!S.cards || !me()) return;
   const c = S.cards, fresh = c.fresh || [];
   const turn = S.viewer === S.current && S.phase === 'play';
-  const types = {knight:['骑士','knight','移动强盗，并从相邻玩家处抢一张资源。',"act({type:'playKnight'});closeModal()"],road:['筑路工','road','免费修建两段道路，不需要消耗资源。',"act({type:'playRoad'});closeModal()"],year:['丰收之年','wheat','从银行选择两张资源，可以选同一种。','openYear()'],mono:['垄断之年','mono','选一种资源，收取其他所有玩家手中的该资源。','openMono()']};
-  const rows = Object.entries(types).filter(([t])=>c[t]>0).map(([t,[label,art,desc,action]])=> {
+  const types = {knight:['骑士','移动强盗，并从相邻玩家处抢一张资源。',"act({type:'playKnight'});closeModal()"],road:['筑路工','免费修建两段道路，不需要消耗资源。',"act({type:'playRoad'});closeModal()"],year:['丰收之年','从银行选择两张资源，可以选同一种。','openYear()'],mono:['垄断之年','选一种资源，收取其他所有玩家手中的该资源。','openMono()']};
+  const rows = Object.entries(types).filter(([t])=>c[t]>0).map(([t,[label,desc,action]])=> {
     const ready = c[t] - fresh.filter(x=>x===t).length;
     const reason = !turn ? '等待自己的回合' : S.eventPending || S.roadBuildLeft ? '先完成当前事件' : S.devPlayed ? '本回合已使用发展卡' : !ready ? '新购入 · 下回合可用' : t==='road' && !S.legal?.canPlayRoad ? '暂无可修建的道路' : '';
-    return `<div class="dev-card dev-${t}${reason?' is-unavailable':''}"><div class="dev-card-head"><span class="dev-card-icon">${icon(art)}</span><h4>${label}</h4><span class="dev-count" title="持有 ${c[t]} 张">×${c[t]}</span></div><p>${desc}</p><small>${reason || '可用 '+ready+' 张'}</small><button class="btn ${reason?'':'primary'}" ${unavailable(reason)} onclick="${action}">${reason?'暂不可用':'打出这张卡'}</button></div>`;
+    const status = reason || '可用 '+ready+' 张';
+    return `<div class="dev-card dev-${t}${reason?' is-unavailable':''}" data-dev="${t}"><button type="button" class="dev-card-art" aria-label="${label}发展卡：${desc} ${status}"><img src="/assets/ui/dev-${t}.webp" alt="${label}发展卡" draggable="false"/><span class="dev-count" title="持有 ${c[t]} 张">×${c[t]}</span><span class="dev-info-hint" aria-hidden="true"><span class="for-hover">ⓘ 悬停查看说明</span><span class="for-touch">ⓘ 长按查看说明</span></span><span class="dev-tooltip" role="tooltip"><strong>${label}</strong><span>${desc}</span><small>${status}</small></span></button><button class="btn ${reason?'':'primary'}" ${unavailable(reason)} onclick="${action}">${reason?'暂不可用':'打出这张卡'}</button></div>`;
   });
-  openModal(`<div class="dev-modal-head"><div><span class="eyebrow">YOUR DEVELOPMENT</span><h3>每张卡，都是新的可能</h3><p class="tip">每回合可打一张行动发展卡，新购入的卡要等下回合。</p></div><div class="dev-deck" aria-hidden="true"><img class="dev-deck-art dev-deck-under" src="/assets/ui/dev-card-back.webp" alt=""/><img class="dev-deck-art" src="/assets/ui/dev-card-back.webp" alt=""/></div></div><div class="dev-grid">${rows.join('')}</div>${!rows.length ? '<div class="empty-state dev-empty">还没有行动发展卡。<br>用羊毛、小麦、矿石各一张购买。</div>' : ''}<div class="dev-vp"><span class="dev-vp-star" aria-hidden="true">✦</span><span><b>胜利点卡 · ${me().dev.vp} 张</b><small>已自动计入自己的分数</small></span></div><div class="mbtns"><button class="btn" onclick="closeModal()">返回棋盘</button></div>`, 'cards');
+  openModal(`<div class="dev-modal-head"><div><span class="eyebrow">YOUR DEVELOPMENT</span><h3>每张卡，都是新的可能</h3><p class="tip">每回合可打一张行动发展卡，新购入的卡要等下回合。</p></div><div class="dev-deck" aria-hidden="true"><img class="dev-deck-art dev-deck-under" src="/assets/ui/dev-card-back.webp" alt=""/><img class="dev-deck-art" src="/assets/ui/dev-card-back.webp" alt=""/></div></div><div class="dev-grid">${rows.join('')}</div>${!rows.length ? '<div class="empty-state dev-empty">还没有行动发展卡。<br>用羊毛、小麦、矿石各一张购买。</div>' : ''}<div class="dev-vp"><img class="dev-vp-art" src="/assets/ui/dev-vp.webp" alt="" aria-hidden="true"/><span><b>胜利点卡 · ${me().dev.vp} 张</b><small>已自动计入自己的分数</small></span></div><div class="mbtns"><button class="btn" onclick="closeModal()">返回棋盘</button></div>`, 'cards');
 };
 window.openYear = () => {
   openModal(`<h3>🌻 丰收之年 — 从银行领 2 张资源</h3>
