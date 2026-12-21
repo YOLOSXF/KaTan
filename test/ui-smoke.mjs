@@ -59,9 +59,11 @@ try{
   await tapElement('#roomPlayers .remove-bot');await until('currentRoom.players.length===1');
   await tapElement('#roomRoleBtn');await until("currentRoom.viewerKind==='spectator'");
   assert.equal(await run('currentRoom.isHost'),true);
+  assert.equal(await run("$('#setActionSeconds').disabled"),false,'host can still edit countdown as a spectator');
   await call('Page.reload');await until("typeof currentRoom!=='undefined'&&currentRoom?.viewerKind==='spectator'");
   assert.equal(await run('currentRoom.isHost'),true,'room role and host survive reload');
   await tapElement('#roomRoleBtn');await until("currentRoom.viewerKind==='human'");
+  assert.equal(await run("$('#setActionSeconds').disabled"),false,'host can edit countdown before the game');
   await run("$('#botDifficulty').value='low';$('#botDifficulty').dispatchEvent(new Event('change'))");
   for(let i=2;i<=3;i++){await tapElement('#addBotBtn');await until(`currentRoom.players.length===${i}`);}
   assert.equal(await run("currentRoom.players.slice(1).every(p=>p.name==='AI'&&p.difficulty==='low')"),true);
@@ -81,6 +83,11 @@ try{
     await until(`currentRoom.settings.mapSize==='${size}'`);
     assert.ok(await run("$('#mapDescription').textContent.length>10"));
   }
+  await run("$('#setActionSeconds').value='60';$('#setActionSeconds').dispatchEvent(new Event('change'))");
+  await until("currentRoom.settings.actionSeconds===60");
+  assert.equal(await run("$('#setActionSeconds').value"),'60','host-selected countdown is reflected in the room');
+  await run("$('#setActionSeconds').value='0';$('#setActionSeconds').dispatchEvent(new Event('change'))");
+  await until("currentRoom.settings.actionSeconds===0");
   await run("$('#startBtn').click()");
   await until("typeof S !== 'undefined' && S?.phase==='setup'");
   assert.equal(await run("oceanLayer?.ready===true"),true,'ocean background is painted from the watercolor layer');
@@ -100,6 +107,35 @@ try{
     await pause(160);
   }
   await until("S.phase==='play'");assert.ok(canvasClicks>=4);await viewport(1440,960);
+  // 用孤立的时钟快照校验倒计时显示状态；真实超时推进由网络与规则测试覆盖。
+  const timerView=await run(`(()=>{
+    const saved={timers:S.timers,now:S.serverNow,at:clockReceivedAt};
+    const out={};
+    const timer=()=>$('#turnTimer');
+    S.timers=[{actor:S.viewer,kind:'turn',deadline:S.serverNow+65000}];
+    clockReceivedAt=performance.now();renderHeader();renderTurnTimer();
+    out.visible=!timer().hidden;out.ownLabel=timer().querySelector('.timer-label')?.textContent;out.ownValue=timer().querySelector('.timer-value')?.textContent;out.urgent1=timer().classList.contains('is-urgent');
+    S.timers=[{actor:S.viewer,kind:'discard',deadline:S.serverNow+9000}];
+    clockReceivedAt=performance.now();renderHeader();renderTurnTimer();
+    out.discardLabel=timer().querySelector('.timer-label')?.textContent;out.urgent=timer().classList.contains('is-urgent');
+    S.timers=[{actor:S.viewer,kind:'turn',deadline:S.serverNow-1}];
+    renderHeader();renderTurnTimer();out.expiredValue=timer().querySelector('.timer-value')?.textContent;out.expired=timer().classList.contains('is-expired');
+    S.timers=[{actor:(S.viewer+1)%S.players.length,kind:'turn',deadline:S.serverNow+30000}];
+    renderHeader();renderTurnTimer();out.otherLabel=timer().querySelector('.timer-label')?.textContent;
+    S.timers=[];renderHeader();renderTurnTimer();out.hidden=timer().hidden;
+    S.timers=saved.timers;S.serverNow=saved.now;clockReceivedAt=saved.at;renderHeader();renderTurnTimer();
+    return out;
+  })()`);
+  assert.equal(timerView.visible,true,'countdown is visible for an active clock');
+  assert.equal(timerView.ownLabel,'你的回合');
+  assert.match(timerView.ownValue,/^01:0[45]$/,'countdown is rendered as mm:ss from the server deadline');
+  assert.equal(timerView.urgent1,false);
+  assert.equal(timerView.discardLabel,'你的弃牌');
+  assert.equal(timerView.urgent,true,'ten seconds or fewer uses the urgent style');
+  assert.equal(timerView.expiredValue,'00:00');
+  assert.equal(timerView.expired,true,'expired clock shows waiting state');
+  assert.match(timerView.otherLabel,/的回合$/,'non-active viewers still see the current actor countdown');
+  assert.equal(timerView.hidden,true,'countdown hides when no clock is active');
   // 底部建设选项使用水彩成本卡素材；桌面悬停可查看完整建造成本卡。
   await until("[...document.querySelectorAll('#actionbar .build-icon')].every(i=>i.complete&&i.naturalWidth===128&&i.naturalHeight===128)");
   assert.equal(await run("fetch('/assets/ui/build-road.webp').then(r=>r.headers.get('content-type'))"),'image/webp');
@@ -335,6 +371,22 @@ try{
   await screenshot('placement-mobile');await run('cancelBoardAction()');assert.equal(await run('pendingBuild'),null);
   await run(`closeModal();S=JSON.parse(${JSON.stringify(snapshot)});render()`);
   for(const width of [320,768]){await viewport(width,844,true);assert.equal(await run('document.documentElement.scrollWidth<=innerWidth'),true,`no horizontal page overflow at ${width}`);await screenshot('game-'+width);}
+  for(const width of [320,390,768]) {
+    await viewport(width,844,true);
+    const fit=await run(`(()=>{
+      const saved={timers:S.timers,now:S.serverNow,at:clockReceivedAt};
+      S.timers=[{actor:S.viewer,kind:'turn',deadline:S.serverNow+300000}];
+      clockReceivedAt=performance.now();renderHeader();renderTurnTimer();
+      const r=$('#turnTimer').getBoundingClientRect();
+      const out={hidden:$('#turnTimer').hidden,left:r.left,right:r.right,vw:innerWidth,scroll:document.documentElement.scrollWidth<=innerWidth,text:$('#turnTimer').textContent};
+      S.timers=saved.timers;S.serverNow=saved.now;clockReceivedAt=saved.at;renderHeader();renderTurnTimer();
+      return out;
+    })()`);
+    assert.equal(fit.hidden,false,`countdown visible at ${width}px`);
+    assert.ok(fit.left>=0&&fit.right<=fit.vw,`countdown stays inside ${width}px viewport`);
+    assert.equal(fit.scroll,true,`countdown does not cause horizontal overflow at ${width}px`);
+  }
+  await viewport(1440,960);
   await viewport(320,568,true);await run('openTrade()');
   assert.equal(await run("[...document.querySelectorAll('.stepper button')].every(b=>{const r=b.getBoundingClientRect();return r.width>=39&&r.height>=43})"),true,'small-phone trade targets remain tappable');
   assert.equal(await run("document.querySelector('.trade-grid').scrollWidth<=document.querySelector('.trade-grid').clientWidth"),true,'small-phone trade grid does not overflow');

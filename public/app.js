@@ -234,7 +234,7 @@ async function loadRooms() {
   try {
     const rooms = await fetch('/api/rooms', { cache: 'no-store' }).then(r => r.json());
     $('#roomCount').textContent = `${rooms.length} 个`;
-    list.innerHTML = rooms.length ? rooms.map(r => `<div class="room-item"><div><b>${r.locked ? '🔒' : '🌐'} ${esc(r.code)}</b><span>${r.players}/${r.maxPlayers} 席 · ${r.bots ?? r.settings.botCount ?? 0} 位 AI · ${r.spectators || 0} 人观战</span><span>${({waiting:'准备中',playing:'对局中',finished:'已结束'})[r.status] || '准备中'} · ${MAP_NAMES[r.settings.mapSize] || '小地图'}</span></div><div class="room-join-actions">${((r.canJoin ?? r.mode !== 'ai-only') || localStorage.getItem(tokenKey(r.code, false))) ? `<button class="btn tiny" onclick="quickJoin('${esc(r.code)}', ${!!r.locked}, false)">${localStorage.getItem(tokenKey(r.code, false)) ? '返回' : '加入'}</button>` : ''}<button class="btn tiny" onclick="quickJoin('${esc(r.code)}', ${!!r.locked}, true)">观战</button></div></div>`).join('') : '<div class="empty-state">暂无公开房间，创建一个吧</div>';
+    list.innerHTML = rooms.length ? rooms.map(r => `<div class="room-item"><div><b>${r.locked ? '🔒' : '🌐'} ${esc(r.code)}</b><span>${r.players}/${r.maxPlayers} 席 · ${r.bots ?? r.settings.botCount ?? 0} 位 AI · ${r.spectators || 0} 人观战</span><span>${({waiting:'准备中',playing:'对局中',finished:'已结束'})[r.status] || '准备中'} · ${MAP_NAMES[r.settings.mapSize] || '小地图'}${r.settings.actionSeconds ? ` · 限时 ${r.settings.actionSeconds} 秒` : ''}</span></div><div class="room-join-actions">${((r.canJoin ?? r.mode !== 'ai-only') || localStorage.getItem(tokenKey(r.code, false))) ? `<button class="btn tiny" onclick="quickJoin('${esc(r.code)}', ${!!r.locked}, false)">${localStorage.getItem(tokenKey(r.code, false)) ? '返回' : '加入'}</button>` : ''}<button class="btn tiny" onclick="quickJoin('${esc(r.code)}', ${!!r.locked}, true)">观战</button></div></div>`).join('') : '<div class="empty-state">暂无公开房间，创建一个吧</div>';
   } catch { list.innerHTML = '<div class="empty-state">大厅暂时不可用</div>'; }
 }
 window.quickJoin = (code, locked, watching = false) => { watchRoom = watching; $('#codeInput').value = code; $('#joinBtn').textContent = watching ? '观战' : '加入'; if (locked) $('#passwordInput').focus(); else joinRoom(); };
@@ -271,8 +271,9 @@ function showRoom(r) {
   $('#roomRole').textContent = [isHost ? '房主' : '', watchRoom ? '观战' : '玩家'].filter(Boolean).join(' · ');
   renderRoomRoster();
   $('#setMap').value = r.settings.mapSize; $('#setVP').value = r.settings.targetVP; $('#setBonus').value = r.settings.startBonus;
+  $('#setActionSeconds').value = String(r.settings.actionSeconds ?? 0);
   $('#mapDescription').textContent = MAP_DESCRIPTIONS[r.settings.mapSize] || '';
-  ['setMap', 'setVP', 'setBonus', 'setPassword'].forEach(id => $('#' + id).disabled = !isHost || r.started);
+  ['setMap', 'setVP', 'setBonus', 'setActionSeconds', 'setPassword'].forEach(id => $('#' + id).disabled = !isHost || r.started);
   const reason = !r.rosterVersion ? '请重启服务以使用逐个 AI 席位' : !isHost ? '只有房主可以开始游戏' : r.started ? '游戏已开始' : r.players.length < 2 ? '至少需要 2 个席位，可以添加 AI 或邀请朋友' : r.players.some(p => !p.connected) ? '请等待离线玩家重连，45 秒后会释放席位' : '';
   setUnavailable($('#startBtn'), reason);
   $('#hostTip').textContent = reason || (isHost ? '席位已就绪。你可以逐个调整 AI 难度；开局后固定阵容。' : '等待房主开始游戏');
@@ -295,9 +296,10 @@ function renderRoomRoster() {
   $('#roomPlayers').innerHTML = r.players.map((p, i) => `<div class="room-seat" data-seat-id="${esc(p.seatId)}"><span class="seat-number">${i + 1}</span><div class="seat-identity"><strong>${esc(p.name)}</strong><small>${p.seatId === r.viewerSeatId ? '你 · ' : ''}${p.isHost ? '房主' : p.kind === 'bot' ? '机器人' : '玩家'}${p.connected === false ? ' · 离线' : ''}</small></div>${p.kind === 'bot' ? r.isHost && !r.started ? `<select class="seat-difficulty" aria-label="席位 ${i+1} AI 难度">${botProfiles.map(b => `<option value="${esc(b.id)}" ${b.id === p.difficulty ? 'selected' : ''}>${esc(b.label)}</option>`).join('')}</select><button class="remove-bot" aria-label="移除席位 ${i+1} 的 AI" title="移除 AI">×</button>` : difficultyBadge(p) : '<span class="human-tag">真人</span>'}</div>`).join('') || '<div class="empty-state">席位空着，添加 AI 或邀请朋友入座</div>';
 }
 
-const settingKeys = {setMap:'mapSize',setVP:'targetVP',setBonus:'startBonus',setPassword:'password'};
+const settingKeys = {setMap:'mapSize',setVP:'targetVP',setBonus:'startBonus',setActionSeconds:'actionSeconds',setPassword:'password'};
 Object.entries(settingKeys).forEach(([id,key]) => $('#' + id).addEventListener('change', () => {
-  send({type:'settings',settings:{[key]:id==='setVP'?+$('#'+id).value:$('#'+id).value}});
+  const numeric = id === 'setVP' || id === 'setActionSeconds';
+  send({type:'settings',settings:{[key]:numeric ? +$('#'+id).value : $('#'+id).value}});
 }));
 const botDifficulty = $('#botDifficulty');
 let botProfiles = [
@@ -381,7 +383,59 @@ function renderDuration() {
   const seconds = Math.max(0, Math.floor((now - S.startedAt) / 1000));
   $('#gameDuration').textContent = `${String(Math.floor(seconds / 3600)).padStart(2, '0')}:${String(Math.floor(seconds / 60) % 60).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
 }
+function actionTimerForViewer() {
+  if (!S || S.winner != null || !Array.isArray(S.timers) || !S.timers.length) return null;
+  const sorted = S.timers.slice().sort((a, b) => a.deadline - b.deadline || a.actor - b.actor);
+  const mine = S.viewer >= 0 ? sorted.filter(t => t.actor === S.viewer) : [];
+  if (mine.length) return mine[0];
+  const main = sorted.find(t => t.kind === 'turn' || t.kind === 'setup');
+  if (main) return main;
+  return S.viewer < 0 ? sorted[0] : null;
+}
+function actionTimerLabel(timer) {
+  const actor = S.players?.[timer.actor];
+  const own = timer.actor === S.viewer;
+  const who = actor ? `${actor.name}${actor.kind === 'bot' ? ` · ${timer.actor + 1} 号` : ''}` : '玩家';
+  if (timer.kind === 'turn') return own ? '你的回合' : `${who} 的回合`;
+  if (timer.kind === 'setup') return own ? '你的摆放' : `${who} 的摆放`;
+  if (timer.kind === 'discard') return own ? '你的弃牌' : `${who} 的弃牌`;
+  if (timer.kind === 'offer') return own ? '回应交易' : `${who} 回应交易`;
+  return own ? '你的行动' : `${who} 的行动`;
+}
+function renderTurnTimer() {
+  const el = $('#turnTimer');
+  if (!el) return;
+  const timer = actionTimerForViewer();
+  if (!timer) {
+    el.hidden = true;
+    el.classList.remove('is-urgent', 'is-expired');
+    delete el.dataset.kind;
+    return;
+  }
+  const serverNow = S.serverNow + performance.now() - clockReceivedAt;
+  const remaining = Math.max(0, timer.deadline - serverNow);
+  const seconds = Math.ceil(remaining / 1000);
+  const label = actionTimerLabel(timer);
+  const text = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
+  let labelEl = el.querySelector('.timer-label');
+  let valueEl = el.querySelector('.timer-value');
+  if (!labelEl || !valueEl) {
+    el.innerHTML = '<span class="timer-icon" aria-hidden="true">⏱</span><span class="timer-label"></span><b class="timer-value"></b>';
+    labelEl = el.querySelector('.timer-label');
+    valueEl = el.querySelector('.timer-value');
+  }
+  if (labelEl.textContent !== label) labelEl.textContent = label;
+  if (valueEl.textContent !== text) valueEl.textContent = text;
+  el.hidden = false;
+  el.dataset.kind = timer.kind;
+  el.classList.toggle('is-urgent', remaining > 0 && remaining <= 10000);
+  el.classList.toggle('is-expired', remaining <= 0);
+  const aria = remaining > 0 ? `${label}，剩余 ${seconds} 秒` : `${label}，时间已到，正在等待系统处理`;
+  if (el.getAttribute('aria-label') !== aria) el.setAttribute('aria-label', aria);
+  el.title = remaining > 0 ? '行动超时后由系统自动继续' : '时间已到，正在等待系统处理';
+}
 setInterval(renderDuration, 1000);
+setInterval(renderTurnTimer, 250);
 function render() {
   renderDuration();
   S.players.forEach(p => { p.color = playerColor(p.color); });
@@ -393,7 +447,7 @@ function render() {
   if (S.winner == null) winDismissed = false;
   if (S.phase !== 'play' || S.viewer !== S.current || (!S.rolled && !S.roadBuildLeft)) pickMode = null;
   else if (pickMode && !S.legal?.[pickMode === 'road' ? 'road' : pickMode]?.length) pickMode = null;
-  renderHeader(); renderSidebar(); renderHand(); renderActionBar(); renderOfferBar(); renderModals(); drawBoard(); renderHint(); renderBuildConfirm();
+  renderHeader(); renderSidebar(); renderHand(); renderActionBar(); renderOfferBar(); renderModals(); drawBoard(); renderHint(); renderBuildConfirm(); renderTurnTimer();
 }
 
 function activePlayer() { return S.phase === 'setup' ? S.legal?.setupPlayer ?? S.current : S.current; }
@@ -866,7 +920,7 @@ function renderHeader() {
   }
   const cur = S.players[activePlayer()];
   const ph = S.phase === 'setup' ? '摆放' : S.phase === 'over' ? '已结束' : `回合 ${S.turn}`;
-  $('#turnBanner').innerHTML = `<span class="turn-pill">${ph}</span><span><b style="color:${cur.color}">${esc(cur.name)}${cur.kind === 'bot' ? ` · ${S.players.indexOf(cur) + 1} 号` : ''}</b>${S.phase === 'over' ? '' : ' 的回合'}</span>`;
+  $('#turnBanner').innerHTML = `<span class="turn-pill">${ph}</span><span><b style="color:${cur.color}">${esc(cur.name)}${cur.kind === 'bot' ? ` · ${S.players.indexOf(cur) + 1} 号` : ''}</b>${S.phase === 'over' ? '' : ' 的回合'}</span><span id="turnTimer" class="turn-timer" role="timer" aria-live="off" hidden></span>`;
   $('#gameGoal').textContent = `${S.players.length} 位玩家 · 目标 ${S.settings.targetVP} 分`;
   $('#boardSubtitle').textContent = `${S.map.hexes.length} 块地形 · ${S.map.ports.length} 座港口`;
 }

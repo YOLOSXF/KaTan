@@ -1,0 +1,202 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  ACTION_SECONDS_OPTIONS, RES, createGame, legalSetup, legalBuild, playerAct, serialize,
+  actionTimers, expireActionTimers, syncActionClocks, normalizeActionSeconds,
+} from '../game/engine.js';
+
+function game(settings = {}) {
+  return createGame({
+    mapSize: 'small', targetVP: 15, startBonus: 'none', actionSeconds: 60,
+    playerNames: ['A', 'B'], playerKinds: ['human', 'human'], ...settings,
+  });
+}
+function finishSetupAt(g, now) {
+  while (g.phase === 'setup') {
+    const step = g.setupSteps[g.setupStep];
+    const action = step.kind === 'settlement'
+      ? { type: 'placeSettlement', vertex: legalSetup(g)[0] }
+      : { type: 'placeRoad', edge: legalSetup(g)[0] };
+    assert.equal(playerAct(g, g.players[step.p].id, action, now), null);
+  }
+}
+const cards = p => RES.reduce((n, r) => n + p.res[r], 0);
+const timer = (g, kind, actor) => actionTimers(g).find(t => t.kind === kind && (actor === undefined || t.actor === actor));
+
+test('行动倒计时仅接受固定档位，默认与非法值均为不限时', () => {
+  assert.deepEqual([...ACTION_SECONDS_OPTIONS], [0, 30, 60, 90, 120, 180, 300]);
+  for (const value of ACTION_SECONDS_OPTIONS) {
+    const g = game({ actionSeconds: value });
+    assert.equal(g.settings.actionSeconds, value);
+    assert.equal(actionTimers(g).length, value ? 1 : 0);
+  }
+  for (const value of [-1, 15, 45, 60.5, '60', null, undefined, 301]) {
+    assert.equal(normalizeActionSeconds(value), 0);
+    const g = game({ actionSeconds: value });
+    assert.equal(g.settings.actionSeconds, 0);
+    assert.deepEqual(actionTimers(g), []);
+  }
+});
+
+test('初始摆放每一步独立计时，超时自动选择合法位置并进入正式回合', () => {
+  const g = game({ actionSeconds: 30 });
+  const first = actionTimers(g)[0];
+  assert.equal(first.kind, 'setup');
+  assert.equal(first.actor, 0);
+  let now = first.deadline;
+  for (let step = 0; step < 8; step++) {
+    const before = g.setupStep;
+    const expired = expireActionTimers(g, now);
+    assert.equal(expired[0].kind, 'setup');
+    assert.equal(g.setupStep, before + 1);
+    now += 30000;
+  }
+  assert.equal(g.phase, 'play');
+  assert.equal(g.current, 0);
+  assert.equal(g.players.every(p => p.settlements.length === 2 && p.roads.length === 2), true);
+  const turn = timer(g, 'turn', 0);
+  assert.ok(turn);
+  assert.equal(turn.deadline, now);
+  assert.ok(g.log.some(entry => entry.text.includes('摆放超时')));
+});
+
+test('正常回合的同一截止时间不会被普通操作延长', () => {
+  const g = game({ actionSeconds: 60 });
+  const now = Date.now() + 1000;
+  finishSetupAt(g, now);
+  const turn = timer(g, 'turn', 0);
+  assert.equal(turn.deadline, now + 60000);
+  assert.equal(playerAct(g, g.players[0].id, { type: 'roll' }, now + 5000), null);
+  assert.equal(timer(g, 'turn', 0).deadline, turn.deadline, '掷骰与事件处理不重置整回合时限');
+  const stripped = serialize(g, g.players[0].id);
+  assert.equal(JSON.stringify(stripped).includes('actionClocks'), false);
+  assert.equal(stripped.timers.some(t => t.kind === 'turn' && t.actor === 0 && t.deadline === turn.deadline), true);
+});
+
+test('正常回合超时自动补掷骰并结束回合，下一位获得完整时限', () => {
+  const g = game({ actionSeconds: 30 });
+  const now = Date.now() + 1000;
+  finishSetupAt(g, now);
+  const turn = timer(g, 'turn', 0);
+  const expired = expireActionTimers(g, turn.deadline);
+  assert.ok(expired.some(entry => entry.kind === 'turn' && entry.actor === 0));
+  assert.equal(g.current, 1);
+  assert.equal(g.turn, 2);
+  assert.equal(g.rolled, false);
+  assert.equal(g.dice, null);
+  assert.equal(g.discardQueue.length + g.stealFrom.length, 0);
+  assert.equal(g.needMoveRobber, false);
+  assert.ok(g.events.some(entry => entry.type === 'roll'), '超时回合会补掷骰');
+  const next = timer(g, 'turn', 1);
+  assert.ok(next);
+  assert.equal(next.deadline, turn.deadline + 30000);
+});
+
+test('7 点弃牌独立计时，超时按固定顺序替该玩家弃足手牌', () => {
+  const g = game({ actionSeconds: 30, playerKinds: ['bot', 'human'] });
+  const now = Date.now() + 1000;
+  finishSetupAt(g, now);
+  assert.deepEqual(actionTimers(g), [], '机器人回合不产生倒计时');
+  const p = g.players[1];
+  p.res = { wood: 5, brick: 3, sheep: 0, wheat: 0, ore: 0 };
+  g.rolled = true;
+  g.discardQueue = [1];
+  syncActionClocks(g, now);
+  const discard = timer(g, 'discard', 1);
+  assert.ok(discard);
+  assert.equal(discard.deadline, now + 30000);
+  const expired = expireActionTimers(g, discard.deadline);
+  assert.equal(expired[0].kind, 'discard');
+  assert.equal(g.discardQueue.length, 0);
+  assert.equal(cards(p), 4);
+  assert.equal(p.res.wood, 1);
+  assert.equal(p.res.brick, 3);
+  assert.equal(g.current, 0, '只处理超时玩家的弃牌，不改变当前回合');
+  assert.ok(g.log.some(entry => entry.text.includes('弃牌超时，系统自动弃掉 4 张')));
+});
+
+test('交易回应独立计时，超时自动拒绝；机器人目标不产生计时', () => {
+  const g = game({ actionSeconds: 30, playerKinds: ['bot', 'human'] });
+  const now = Date.now() + 1000;
+  finishSetupAt(g, now);
+  g.rolled = true;
+  g.offer = { from: 0, give: { wood: 1 }, want: { ore: 1 }, targets: [1] };
+  syncActionClocks(g, now);
+  const offer = timer(g, 'offer', 1);
+  assert.ok(offer);
+  assert.equal(offer.deadline, now + 30000);
+  const expired = expireActionTimers(g, offer.deadline);
+  assert.equal(expired[0].kind, 'offer');
+  assert.equal(g.offer, null);
+  assert.ok(g.log.some(entry => entry.text.includes('回应交易超时，系统自动拒绝')));
+  assert.equal(g.turn, 1, '拒绝回应不会结束当前回合');
+});
+
+test('当前玩家回合超时能处理 7 点的弃牌、强盗与抢牌并结束回合', () => {
+  const g = game({ actionSeconds: 30 });
+  const now = Date.now() + 1000;
+  finishSetupAt(g, now);
+  const p1 = g.players[1];
+  p1.res = { wood: 4, brick: 4, sheep: 0, wheat: 0, ore: 0 };
+  g.rolled = true;
+  g.dice = { a: 3, b: 4, when: now };
+  g.discardQueue = [1];
+  g.needMoveRobber = true;
+  g.robberByKnight = false;
+  syncActionClocks(g, now);
+  const turn = timer(g, 'turn', 0);
+  assert.ok(timer(g, 'discard', 1));
+  expireActionTimers(g, turn.deadline);
+  assert.equal(g.current, 1);
+  assert.equal(g.turn, 2);
+  assert.equal(g.rolled, false);
+  assert.equal(g.needMoveRobber, false);
+  assert.equal(g.discardQueue.length, 0);
+  assert.equal(g.stealFrom.length, 0);
+  assert.equal(g.pendingStealer, null);
+  assert.ok(cards(p1) <= 4, '超时弃牌与可能的抢牌均已结算');
+  assert.ok(g.log.some(entry => entry.text.includes('行动超时，系统自动处理并结束回合')));
+});
+
+test('当前玩家回合超时可取消未完成提案并自动放置筑路工免费道路', () => {
+  const g = game({ actionSeconds: 30, playerKinds: ['human', 'bot'] });
+  const now = Date.now() + 1000;
+  finishSetupAt(g, now);
+  const p = g.players[0];
+  assert.ok(legalBuild(g, p, true).road.length > 0);
+  p.dev.road = 1;
+  assert.equal(playerAct(g, p.id, { type: 'playRoad' }, now), null);
+  assert.equal(g.roadBuildLeft, 2);
+  g.offer = { from: 0, give: { wood: 1 }, want: { ore: 1 }, targets: [1] };
+  syncActionClocks(g, now);
+  assert.deepEqual(actionTimers(g).map(t => t.kind), ['turn'], '机器人作为交易目标没有回应计时');
+  const beforeRoads = p.roads.length;
+  const turn = timer(g, 'turn', 0);
+  expireActionTimers(g, turn.deadline);
+  assert.equal(g.offer, null);
+  assert.equal(g.roadBuildLeft, 0);
+  assert.ok(p.roads.length > beforeRoads, '系统自动修建了免费道路');
+  assert.equal(g.current, 1);
+  assert.equal(g.turn, 2);
+  assert.equal(g.settings.actionSeconds, 30);
+});
+
+test('机器人回合、不限时与已结束对局均不产生时钟', () => {
+  const bots = game({ actionSeconds: 30, playerKinds: ['bot', 'bot'] });
+  assert.deepEqual(actionTimers(bots), []);
+  finishSetupAt(bots, Date.now() + 1000);
+  assert.deepEqual(actionTimers(bots), []);
+  assert.deepEqual(expireActionTimers(bots, Date.now() + 1000000), []);
+
+  const off = game({ actionSeconds: 0 });
+  assert.deepEqual(actionTimers(off), []);
+  assert.deepEqual(expireActionTimers(off, Date.now() + 1000000), []);
+
+  const ended = game({ actionSeconds: 30 });
+  finishSetupAt(ended, Date.now() + 1000);
+  ended.phase = 'over';
+  ended.winner = 0;
+  syncActionClocks(ended);
+  assert.deepEqual(actionTimers(ended), []);
+  assert.deepEqual(expireActionTimers(ended, Date.now() + 1000000), []);
+});

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'url';
 import { createRequire } from 'module';
 import { WebSocketServer } from 'ws';
 import { randomBytes } from 'crypto';
-import { createGame, playerAct, serialize, addLog } from './game/engine.js';
+import { createGame, playerAct, serialize, addLog, ACTION_SECONDS_OPTIONS, nextActionDeadline, expireActionTimers } from './game/engine.js';
 import { ruleBotAction } from './bot.js';
 import { DEFAULT_AI_CONFIG } from './config.js';
 import { MAP_LAYOUTS } from './game/map-layouts.js';
@@ -130,7 +130,30 @@ function broadcast(room) {
     catch (e) { console.error('SERIALIZE ERROR:', e.stack); }
   });
   for (const spec of room.spectators || []) send(spec.ws, { type: 'state', state: serialize(room.game, null) });
+  scheduleActionTimer(room);
   scheduleBots(room);
+}
+
+function scheduleActionTimer(room) {
+  clearTimeout(room.actionTimer);
+  room.actionTimer = null;
+  const game = room.game;
+  if (!game || game.winner != null || !(game.settings?.actionSeconds > 0)) return;
+  const clock = nextActionDeadline(game);
+  if (!clock) return;
+  const delay = Math.max(0, clock.deadline - Date.now());
+  room.actionTimer = setTimeout(() => {
+    room.actionTimer = null;
+    if (room.game !== game || game.winner != null) return;
+    try {
+      expireActionTimers(game);
+      broadcast(room);
+    } catch (err) {
+      console.error('ACTION TIMER ERROR:', err.stack);
+      scheduleActionTimer(room);
+    }
+  }, delay);
+  room.actionTimer.unref();
 }
 function error(ws, msg) { send(ws, { type: 'error', msg }); }
 function isHost(room, pl) { return room.hostToken === pl?.token; }
@@ -173,6 +196,7 @@ function clearRoomTimers(room) {
   clearTimeout(room.emptyTimer);
   clearTimeout(room.botTimer);
   clearTimeout(room.offerTimer);
+  clearTimeout(room.actionTimer);
   for (const player of [...room.players, ...room.spectators]) {
     clearTimeout(player.disconnectTimer);
     clearTimeout(player.takeoverTimer);
@@ -180,6 +204,7 @@ function clearRoomTimers(room) {
   room.emptyTimer = null;
   room.botTimer = null;
   room.offerTimer = null;
+  room.actionTimer = null;
   room.timedOffer = null;
 }
 
@@ -384,7 +409,7 @@ function createRoom(requestedMode) {
   const mode = requestedMode === 'ai-only' ? 'ai-only' : 'multiplayer';
   let code;
   do { code = genCode(); } while (rooms.has(code));
-  const room = { code, mode, players: [], spectators: [], game: null, hostToken: null, password: '', settings: { mapSize: 'small', targetVP: 10, startBonus: 'none', withBots: mode === 'ai-only', botCount: mode === 'ai-only' ? 4 : 2, botDifficulty: DEFAULT_BOT_DIFFICULTY } };
+  const room = { code, mode, players: [], spectators: [], game: null, hostToken: null, password: '', settings: { mapSize: 'small', targetVP: 10, startBonus: 'none', actionSeconds: 0, withBots: mode === 'ai-only', botCount: mode === 'ai-only' ? 4 : 2, botDifficulty: DEFAULT_BOT_DIFFICULTY } };
   if (mode === 'ai-only') for (let i = 0; i < 4; i++) addBotPlayer(room, {});
   else syncBotRoster(room);
   rooms.set(code, room);
@@ -423,6 +448,7 @@ function handleMsg(ws, raw) {
       if (room.mode !== 'ai-only' || !room.game) return error(ws, '仅支持结束正在进行的 AI 观战对局');
       clearTimeout(room.botTimer); room.botTimer = null;
       clearTimeout(room.offerTimer); room.offerTimer = null; room.timedOffer = null;
+      clearTimeout(room.actionTimer); room.actionTimer = null;
       room.botRollPauseUntil = 0;
       room.game = null;
       for (const player of room.players) player.gamePlayerId = null;
@@ -430,10 +456,13 @@ function handleMsg(ws, raw) {
       break;
     }
     case 'settings': {
-      const { mapSize, targetVP, startBonus, password, withBots, botCount, botDifficulty } = msg.settings || {};
+      const { mapSize, targetVP, startBonus, actionSeconds, password, withBots, botCount, botDifficulty } = msg.settings || {};
       if (!isHost(room, pl)) return error(ws, '只有房主可以修改设置');
       if (room.game) return error(ws, '游戏已开始');
       if (botDifficulty !== undefined && (typeof botDifficulty !== 'string' || !getBotProfile(botDifficulty))) return error(ws, '未知的 AI 难度');
+      if (actionSeconds !== undefined && (!Number.isInteger(actionSeconds) || !ACTION_SECONDS_OPTIONS.includes(actionSeconds))) {
+        return error(ws, `行动倒计时必须为 ${ACTION_SECONDS_OPTIONS.join('、')} 秒`);
+      }
       if (password !== undefined && password !== null && typeof password !== 'string') return error(ws, '房间密码无效');
       let count = room.settings.botCount;
       if (Number.isInteger(botCount) && botCount >= 0 && botCount <= 8) count = botCount;
@@ -443,6 +472,7 @@ function handleMsg(ws, raw) {
       if (typeof mapSize === 'string' && Object.hasOwn(MAP_LAYOUTS, mapSize)) room.settings.mapSize = mapSize;
       if ([7, 10, 12, 15].includes(targetVP)) room.settings.targetVP = targetVP;
       if (['none', 'random1', 'random2'].includes(startBonus)) room.settings.startBonus = startBonus;
+      if (actionSeconds !== undefined) room.settings.actionSeconds = actionSeconds;
       if (password !== undefined) room.password = String(password || '').trim().slice(0, 24);
       // Keep old clients usable; new clients manage individual roster entries.
       if (botDifficulty !== undefined) {
@@ -528,7 +558,7 @@ function handleMsg(ws, raw) {
       room.game = createGame({ ...room.settings, playerNames: room.players.map(p => p.name), playerKinds: room.players.map(p => p.kind), playerDifficulties: room.players.map(p => p.difficulty) });
       room.players.forEach((p, i) => p.gamePlayerId = room.game.players[i].id);
       room.botRollPauseUntil = 0;
-      addLog(room.game, null, `对局配置：${humanPlayers.length} 名玩家 · ${room.players.filter(p => p.kind === 'bot').length} 个机器人`);
+      addLog(room.game, null, `对局配置：${humanPlayers.length} 名玩家 · ${room.players.filter(p => p.kind === 'bot').length} 个机器人${room.settings.actionSeconds ? ` · 行动倒计时 ${room.settings.actionSeconds} 秒` : ''}`);
       broadcastRoom(room); broadcast(room);
       break;
     }

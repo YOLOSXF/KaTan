@@ -1,0 +1,180 @@
+// Focused headless-browser check for the host-configurable action countdown.
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import WebSocket from 'ws';
+
+const chromeBin = process.env.CHROME_BIN || ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome', '/usr/bin/chromium'].find(p => fs.existsSync(p));
+if (!chromeBin) throw new Error('Set CHROME_BIN to a Chrome/Chromium executable.');
+const port = 26000 + Math.floor(Math.random() * 8000);
+const origin = `http://127.0.0.1:${port}`;
+const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'catan-timer-ui-'));
+const output = path.resolve('artifacts/ui');
+fs.mkdirSync(output, { recursive: true });
+const chromeStartupTimeout = Math.max(5000, Number(process.env.UI_CHROME_STARTUP_TIMEOUT_MS) || 30000);
+const server = spawn(process.execPath, ['server.js'], {
+  env: { ...process.env, PORT: String(port), CATAN_AI_BASE_URL: '', CATAN_AI_MODEL: '', CATAN_AI_KEY: '' },
+  stdio: 'ignore',
+});
+const chrome = spawn(chromeBin, ['--headless=new', '--no-sandbox', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+  '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const clockSeconds = text => { const [minutes, seconds] = text.split(':').map(Number); return minutes * 60 + seconds; };
+let socket;
+const errors = [];
+let seq = 0;
+const callbacks = new Map();
+
+try {
+  const endpoint = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`Chrome startup timed out after ${chromeStartupTimeout}ms`)), chromeStartupTimeout);
+    chrome.stderr.on('data', bytes => {
+      const match = bytes.toString().match(/DevTools listening on (ws:\/\/[^\s]+)/);
+      if (match) { clearTimeout(timer); resolve(match[1]); }
+    });
+    chrome.on('error', reject);
+  });
+  let ready = false;
+  for (let i = 0; i < 80 && !ready; i++) {
+    try { if ((await fetch(origin + '/api/rooms')).ok) ready = true; } catch {}
+    await pause(50);
+  }
+  assert.equal(ready, true, 'test server started');
+  const debuggerOrigin = endpoint.replace('ws:', 'http:').split('/devtools/')[0];
+  const target = await fetch(debuggerOrigin + '/json/new?' + origin, { method: 'PUT' }).then(r => r.json());
+  socket = new WebSocket(target.webSocketDebuggerUrl);
+  await once(socket, 'open');
+  socket.on('message', bytes => {
+    const message = JSON.parse(bytes);
+    if (message.id) {
+      const callback = callbacks.get(message.id);
+      if (callback) {
+        callbacks.delete(message.id);
+        message.error ? callback.reject(new Error(JSON.stringify(message.error))) : callback.resolve(message.result);
+      }
+    } else if (message.method === 'Runtime.exceptionThrown') {
+      errors.push(message.params.exceptionDetails.exception?.description || message.params.exceptionDetails.text);
+    }
+  });
+  const call = (method, params = {}) => new Promise((resolve, reject) => {
+    const id = ++seq;
+    callbacks.set(id, { resolve, reject });
+    socket.send(JSON.stringify({ id, method, params }));
+  });
+  const run = async expression => {
+    const result = await call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+    if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description || result.exceptionDetails.text);
+    return result.result?.value;
+  };
+  const until = async (expression, timeout = 10000) => {
+    for (let i = 0; i < timeout / 60; i++) {
+      try { const value = await run(expression); if (value) return value; } catch {}
+      await pause(60);
+    }
+    throw new Error('Timed out: ' + expression);
+  };
+  const viewport = async (width, height, mobile = false) => {
+    await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile });
+    await call('Emulation.setTouchEmulationEnabled', { enabled: mobile });
+    await pause(180);
+  };
+  const screenshot = async name => {
+    await pause(120);
+    const shot = await call('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
+    fs.writeFileSync(path.join(output, name + '.png'), Buffer.from(shot.data, 'base64'));
+  };
+
+  await call('Page.enable');
+  await call('Runtime.enable');
+  await viewport(1440, 960);
+  await until("document.querySelector('#nameInput')");
+  await run("$('#nameInput').value='计时测试';$('#nameInput').dispatchEvent(new Event('input'));$('#createBtn').click()");
+  await until("document.querySelector('#roomView')&&!$('#roomView').hidden&&currentRoom");
+  assert.deepEqual(await run("[...$('#setActionSeconds').options].map(o=>o.value)"), ['0', '30', '60', '90', '120', '180', '300']);
+  assert.equal(await run("$('#setActionSeconds').value"), '0', '默认不限时');
+
+  await run("$('#setActionSeconds').value='30';$('#setActionSeconds').dispatchEvent(new Event('change'))");
+  await until("currentRoom.settings.actionSeconds===30");
+  await screenshot('action-timer-room-desktop');
+  await viewport(390, 844, true);
+  await run("document.querySelector('.settings').scrollIntoView({block:'center'})");
+  await pause(150);
+  await screenshot('action-timer-room-mobile');
+  await viewport(1440, 960);
+  await run("$('#addBotBtn').click()");
+  await until('currentRoom.players.length===2');
+  await run("$('#startBtn').click()");
+  await until("typeof S!=='undefined'&&S?.phase==='setup'&&$('#turnTimer')&&!$('#turnTimer').hidden");
+  const first = await run(`(()=>{const t=$('#turnTimer'),clock=S.timers.find(t=>t.actor===S.viewer);return {hidden:t.hidden,kind:t.dataset.kind,label:t.querySelector('.timer-label')?.textContent,value:t.querySelector('.timer-value')?.textContent,role:t.getAttribute('role'),aria:t.getAttribute('aria-label'),remaining:clock.deadline-S.serverNow,deadline:clock.deadline}})()`);
+  assert.equal(first.hidden, false);
+  assert.equal(first.kind, 'setup');
+  assert.equal(first.label, '你的摆放');
+  assert.equal(first.role, 'timer');
+  assert.match(first.value, /^00:(2\d|30)$/);
+  assert.ok(first.remaining > 20000 && first.remaining <= 30500, `setup countdown starts near 30s (${first.remaining}ms)`);
+  assert.match(first.aria, /你的摆放，剩余 \d+ 秒/);
+
+  // Synchronous snapshot mutations validate urgent/expired/other-player labels without waiting.
+  const states = await run(`(()=>{
+    const saved={timers:S.timers,now:S.serverNow,at:clockReceivedAt};
+    const timer=()=>$('#turnTimer');
+    const out={};
+    S.timers=[{actor:S.viewer,kind:'turn',deadline:S.serverNow+9000}];
+    clockReceivedAt=performance.now();renderHeader();renderTurnTimer();
+    out.urgent=timer().classList.contains('is-urgent');out.urgentLabel=timer().querySelector('.timer-label')?.textContent;out.urgentValue=timer().querySelector('.timer-value')?.textContent;
+    S.timers=[{actor:S.viewer,kind:'turn',deadline:S.serverNow-1}];
+    renderHeader();renderTurnTimer();
+    out.expired=timer().classList.contains('is-expired');out.expiredValue=timer().querySelector('.timer-value')?.textContent;
+    S.timers=[{actor:(S.viewer+1)%S.players.length,kind:'turn',deadline:S.serverNow+30000}];
+    renderHeader();renderTurnTimer();
+    out.otherLabel=timer().querySelector('.timer-label')?.textContent;
+    S.timers=[{actor:S.viewer,kind:'discard',deadline:S.serverNow+30000}];
+    renderHeader();renderTurnTimer();out.discardLabel=timer().querySelector('.timer-label')?.textContent;
+    S.timers=saved.timers;S.serverNow=saved.now;clockReceivedAt=saved.at;renderHeader();renderTurnTimer();
+    out.restoredLabel=timer().querySelector('.timer-label')?.textContent;
+    return out;
+  })()`);
+  assert.equal(states.urgent, true, 'ten seconds or fewer uses urgent styling');
+  assert.equal(states.urgentLabel, '你的回合');
+  assert.match(states.urgentValue, /^00:0[89]$/);
+  assert.equal(states.expired, true);
+  assert.equal(states.expiredValue, '00:00');
+  assert.match(states.otherLabel, /的回合$/);
+  assert.notEqual(states.otherLabel, '你的回合');
+  assert.equal(states.discardLabel, '你的弃牌');
+  assert.equal(states.restoredLabel, '你的摆放');
+
+  await pause(1300);
+  const second = await run("$('#turnTimer .timer-value').textContent");
+  assert.ok(clockSeconds(second) < clockSeconds(first.value), `displayed countdown advances (${first.value} -> ${second})`);
+  await screenshot('action-timer-desktop');
+
+  await call('Page.reload');
+  await until("typeof S!=='undefined'&&S?.phase==='setup'&&$('#turnTimer')&&!$('#turnTimer').hidden", 12000);
+  const restored = await run(`(()=>{const clock=S.timers.find(t=>t.actor===S.viewer);return {deadline:clock?.deadline,value:$('#turnTimer .timer-value')?.textContent,label:$('#turnTimer .timer-label')?.textContent}})()`);
+  assert.equal(restored.deadline, first.deadline, '刷新重连后截止时间保持不变');
+  assert.equal(restored.label, '你的摆放');
+  assert.ok(clockSeconds(restored.value) < clockSeconds(first.value), '重连后显示的是继续倒计时');
+
+  for (const [width, height, hideLabel] of [[320, 568, true], [390, 844, false]]) {
+    await viewport(width, height, true);
+    await until("!$('#turnTimer').hidden && S?.timers?.length");
+    const layout = await run(`(()=>{const r=$('#turnTimer').getBoundingClientRect();return {left:r.left,right:r.right,vw:innerWidth,scroll:document.documentElement.scrollWidth<=innerWidth,labelDisplay:getComputedStyle($('#turnTimer .timer-label')).display,text:$('#turnTimer .timer-value').textContent}})()`);
+    assert.ok(layout.left >= 0 && layout.right <= layout.vw, `countdown fits ${width}px viewport (${layout.left}-${layout.right})`);
+    assert.equal(layout.scroll, true, `countdown does not overflow ${width}px page`);
+    assert.equal(layout.labelDisplay === 'none', hideLabel, `countdown label adapts at ${width}px`);
+    assert.match(layout.text, /^\d{2}:\d{2}$/);
+    await screenshot(`action-timer-mobile-${width}`);
+  }
+
+  assert.deepEqual(errors, [], 'no browser runtime exceptions');
+  console.log(JSON.stringify({ passed: true, actionSeconds: 30, first, restored, browserErrors: errors, screenshots: output }));
+} finally {
+  try { socket?.close(); } catch {}
+  chrome.kill();
+  server.kill();
+  try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch {}
+}

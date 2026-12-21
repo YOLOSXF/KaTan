@@ -646,6 +646,58 @@ input[type=checkbox] {
   font-weight:700;
 }
 
+.turn-timer {
+  display:inline-flex;
+  align-items:center;
+  gap:4px;
+  padding:3px 8px;
+  border:1px solid #dce5d8;
+  border-radius:20px;
+  background:#f2f5ed;
+  color:#3f6658;
+  font-size:11px;
+  line-height:1;
+  white-space:nowrap;
+  font-variant-numeric:tabular-nums;
+}
+
+.turn-timer[hidden] {
+  display:none;
+}
+
+.turn-timer .timer-icon {
+  font-size:11px;
+}
+
+.turn-timer .timer-label {
+  font-weight:500;
+  color:#5d776b;
+}
+
+.turn-timer .timer-value {
+  font-size:12px;
+  font-weight:700;
+  letter-spacing:.3px;
+}
+
+.turn-timer.is-urgent {
+  border-color:#d79b79;
+  background:#fff1e5;
+  color:#a54a2f;
+}
+
+.turn-timer.is-urgent .timer-label {
+  color:#a75a40;
+}
+
+.turn-timer.is-urgent .timer-value {
+  color:#a43d24;
+}
+
+.turn-timer.is-expired {
+  opacity:.78;
+}
+
 .hright {
   display:flex;
   gap:7px;
@@ -2927,6 +2979,17 @@ footer#actionbar {
     background:#f6fbeeaa;
     border-color:#ffffff77;
   }
+  .turn .turn-timer {
+    gap:3px;
+    padding:3px 6px;
+    font-size:9px;
+  }
+  .turn .turn-timer .timer-icon {
+    font-size:9px;
+  }
+  .turn .turn-timer .timer-value {
+    font-size:10px;
+  }
   .board-caption {
     display:none;
   }
@@ -3245,6 +3308,13 @@ footer#actionbar {
   .turn {
     position:static;
     font-size:10px;
+  }
+  .turn-timer {
+    padding:2px 6px;
+    font-size:9px;
+  }
+  .turn-timer .timer-label {
+    display:none;
   }
   .mobile-info-btn {
     top:57px;
@@ -3989,6 +4059,8 @@ body:has(#game.spectating) #offerBar { bottom:84px; }
 }
 
 @media(max-width:360px) {
+  .turn .turn-timer { gap:2px; padding:2px 4px; }
+  .turn .turn-timer .timer-label { display:none; }
   .dev-grid { gap:10px 7px; }
   .dev-card { gap:6px; }
   .dev-card-art { border-radius:7px; }

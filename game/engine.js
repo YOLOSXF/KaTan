@@ -151,9 +151,15 @@ export const COST = {
 };
 export const PIECES = { road: 15, settlement: 5, city: 4 };
 export const BANK_SIZE = 29;
+export const ACTION_SECONDS_OPTIONS = Object.freeze([0, 30, 60, 90, 120, 180, 300]);
+const ACTION_SECONDS_SET = new Set(ACTION_SECONDS_OPTIONS);
+const ACTION_TIMER_PRIORITY = { discard: 0, offer: 1, setup: 2, turn: 3 };
+// Room settings are authoritative; an absent or unknown value means the feature is off.
+export const normalizeActionSeconds = value => Number.isInteger(value) && ACTION_SECONDS_SET.has(value) ? value : 0;
 
 export function createGame(settings) {
-  const { mapSize, targetVP, startBonus, playerNames, playerKinds = [], playerDifficulties = [] } = settings;
+  const { mapSize, targetVP, startBonus, actionSeconds: rawActionSeconds, playerNames, playerKinds = [], playerDifficulties = [] } = settings;
+  const actionSeconds = normalizeActionSeconds(rawActionSeconds);
   const map = generateMap(mapSize);
   const deck = [];
   for (const [t, d] of Object.entries(DEV_TYPES)) for (let i = 0; i < d.total; i++) deck.push(t);
@@ -178,7 +184,7 @@ export function createGame(settings) {
     }
   }
   const g = {
-    id: randomUUID(), startedAt: Date.now(), endedAt: null, settings: { mapSize, targetVP, startBonus },
+    id: randomUUID(), startedAt: Date.now(), endedAt: null, settings: { mapSize, targetVP, startBonus, actionSeconds },
     map, players, deck: shuffle(deck), bank: Object.fromEntries(RES.map(r => [r, BANK_SIZE])),
     setupSteps, phase: 'setup', setupStep: 0, setupAnchor: {},
     current: order[0], firstPlayer: order[0], rolled: false,
@@ -191,6 +197,7 @@ export function createGame(settings) {
   for (const p of players) for (const r of RES) g.bank[r] -= p.res[r];
   addLog(g, null, `游戏开始：${({ small: '小地图', medium: '中地图', large: '大地图', epic: '超大大陆', twin: '双岛地峡' })[mapSize] || '小地图'} ${map.hexes.length} 块 · ${targetVP} 分获胜`);
   addLog(g, players[g.current], `${tradePlayerName(g, g.current)} 先手，请依次摆放初始村庄和道路`);
+  syncActionClocks(g);
   return g;
 }
 
@@ -252,11 +259,13 @@ export function legalBuild(g, p, freeMode = false) {
 }
 
 // ---------- 动作入口 ----------
-export function playerAct(g, playerId, act) {
+export function playerAct(g, playerId, act, now = Date.now()) {
   const player = g.players.find(p => p.id === playerId);
   const before = { turn: g.turn, offer: g.offer, cards: player ? total(player) : 0 };
   const result = applyPlayerAct(g, playerId, act);
   if (result === null) recordPublicAction(g, playerId, act, before);
+  // Some rejected actions still clear stale state (for example an unaffordable offer).
+  syncActionClocks(g, now);
   return result;
 }
 
@@ -762,6 +771,178 @@ function checkWin(g) {
   }
 }
 
+// ---------- 行动倒计时 ----------
+// Deadlines are absolute server timestamps. Clients only render them; the server
+// resolves expired windows through the same rule checks as ordinary actions.
+export function syncActionClocks(g, now = Date.now()) {
+  const seconds = normalizeActionSeconds(g.settings?.actionSeconds);
+  if (!seconds || g.winner != null || g.phase === 'over') { g.actionClocks = null; return; }
+  const ms = seconds * 1000;
+  const ac = g.actionClocks || (g.actionClocks = { setup: null, turn: null, discards: {}, offer: null });
+  const human = i => Number.isInteger(i) && g.players[i]?.kind === 'human';
+  if (g.phase === 'setup') {
+    const actor = g.setupSteps[g.setupStep]?.p;
+    const key = actor == null ? null : `${g.id}:setup:${g.setupStep}`;
+    if (!human(actor)) ac.setup = null;
+    else if (!ac.setup || ac.setup.key !== key) ac.setup = { key, actor, deadline: now + ms };
+  } else ac.setup = null;
+  if (g.phase === 'play' && human(g.current)) {
+    const key = `${g.id}:turn:${g.turn}:${g.current}`;
+    if (!ac.turn || ac.turn.key !== key) ac.turn = { key, actor: g.current, deadline: now + ms };
+  } else ac.turn = null;
+  const discards = {};
+  for (const actor of g.discardQueue) if (human(actor)) discards[actor] = ac.discards?.[actor] ?? now + ms;
+  ac.discards = discards;
+  if (g.offer) {
+    if (!ac.offer || ac.offer.offer !== g.offer) ac.offer = { offer: g.offer, deadlines: {} };
+    const deadlines = {};
+    for (const actor of g.offer.targets) if (human(actor)) deadlines[actor] = ac.offer.deadlines?.[actor] ?? now + ms;
+    ac.offer.deadlines = deadlines;
+  } else ac.offer = null;
+}
+
+function actionClockEntries(g) {
+  const ac = g.actionClocks;
+  if (!ac || !normalizeActionSeconds(g.settings?.actionSeconds)) return [];
+  const entries = [];
+  if (ac.setup) entries.push({ ...ac.setup, kind: 'setup' });
+  if (ac.turn) entries.push({ ...ac.turn, kind: 'turn' });
+  for (const [actor, deadline] of Object.entries(ac.discards || {})) entries.push({ actor: +actor, kind: 'discard', deadline });
+  if (ac.offer) for (const [actor, deadline] of Object.entries(ac.offer.deadlines || {})) entries.push({ actor: +actor, kind: 'offer', deadline });
+  return entries.sort((a, b) => a.deadline - b.deadline
+    || ACTION_TIMER_PRIORITY[a.kind] - ACTION_TIMER_PRIORITY[b.kind]
+    || a.actor - b.actor);
+}
+
+export function actionTimers(g) {
+  return actionClockEntries(g).map(({ actor, kind, deadline }) => ({ actor, kind, deadline }));
+}
+
+export function nextActionDeadline(g) {
+  const clock = actionClockEntries(g)[0];
+  return clock ? { actor: clock.actor, kind: clock.kind, deadline: clock.deadline } : null;
+}
+
+function autoDiscardOne(g, qi, now) {
+  const p = g.players[qi];
+  if (!p || !g.discardQueue.includes(qi)) return false;
+  const need = Math.floor(total(p) / 2);
+  const res = Object.fromEntries(RES.map(r => [r, 0]));
+  let left = need;
+  for (const r of RES) { const take = Math.min(left, p.res[r]); res[r] = take; left -= take; }
+  if (left > 0) return false;
+  addLog(g, p, `弃牌超时，系统自动弃掉 ${need} 张手牌`);
+  return playerAct(g, p.id, { type: 'discard', res }, now) === null;
+}
+
+function autoRejectOffer(g, qi, now) {
+  const offer = g.offer;
+  if (!offer || !offer.targets.includes(qi)) return false;
+  addLog(g, g.players[qi], '回应交易超时，系统自动拒绝');
+  return playerAct(g, g.players[qi].id, { type: 'rejectOffer' }, now) === null;
+}
+
+function autoSetupStep(g, pi, now) {
+  const step = g.setupSteps[g.setupStep];
+  if (!step || step.p !== pi) return false;
+  const legal = legalSetup(g) || [];
+  if (!legal.length) return false;
+  const p = g.players[pi];
+  addLog(g, p, `摆放超时，系统自动${step.kind === 'settlement' ? '摆放村庄' : '摆放道路'}`);
+  const act = step.kind === 'settlement'
+    ? { type: 'placeSettlement', vertex: legal[0] }
+    : { type: 'placeRoad', edge: legal[0] };
+  return playerAct(g, p.id, act, now) === null;
+}
+
+function finishTimedOutTurn(g, pi, now) {
+  if (g.current !== pi || g.winner != null) return g.winner != null || g.current !== pi;
+  // Defensive fallback: only reached if an unexpected invariant prevents endTurn.
+  // Clear blocker state so a timed-out turn can never lock the table forever.
+  g.offer = null;
+  g.discardQueue = [];
+  g.needMoveRobber = false;
+  g.stealFrom = [];
+  g.pendingStealer = null;
+  g.roadBuildLeft = 0;
+  g.rolled = true;
+  const err = endTurn(g, pi);
+  syncActionClocks(g, now);
+  return err === null;
+}
+
+function autoEndTimedOutTurn(g, pi, now) {
+  if (g.phase !== 'play' || g.winner != null || g.current !== pi) return false;
+  const p = g.players[pi];
+  addLog(g, p, '行动超时，系统自动处理并结束回合');
+  if (g.offer?.from === pi) playerAct(g, p.id, { type: 'cancelOffer' }, now);
+  for (let guard = 0; guard < 24; guard++) {
+    if (g.winner != null || g.phase !== 'play' || g.current !== pi) return true;
+    while (g.discardQueue.length) {
+      if (!autoDiscardOne(g, g.discardQueue[0], now)) break;
+    }
+    if (g.discardQueue.length) return finishTimedOutTurn(g, pi, now);
+    if (g.needMoveRobber) {
+      const hex = g.map.hexes.find(h => h.id !== g.map.robber);
+      if (!hex) return finishTimedOutTurn(g, pi, now);
+      if (playerAct(g, p.id, { type: 'moveRobber', hex: hex.id }, now)) return finishTimedOutTurn(g, pi, now);
+      continue;
+    }
+    if (g.stealFrom.length) {
+      if (g.pendingStealer !== pi) return finishTimedOutTurn(g, pi, now);
+      if (playerAct(g, p.id, { type: 'steal', from: g.stealFrom[0] }, now)) return finishTimedOutTurn(g, pi, now);
+      continue;
+    }
+    if (g.roadBuildLeft > 0) {
+      const road = legalBuild(g, p).road[0];
+      if (road) {
+        if (playerAct(g, p.id, { type: 'buildRoad', edge: road }, now)) return finishTimedOutTurn(g, pi, now);
+        continue;
+      }
+      // With no legal road left, endTurn below clears the remaining free-road count.
+    }
+    if (!g.rolled) {
+      if (playerAct(g, p.id, { type: 'roll' }, now)) return finishTimedOutTurn(g, pi, now);
+      continue;
+    }
+    const err = playerAct(g, p.id, { type: 'endTurn' }, now);
+    return err === null ? true : finishTimedOutTurn(g, pi, now);
+  }
+  return g.current !== pi || g.winner != null ? true : finishTimedOutTurn(g, pi, now);
+}
+
+function resetExpiredClock(g, clock) {
+  const ac = g.actionClocks;
+  if (!ac) return;
+  if (clock.kind === 'discard') delete ac.discards[clock.actor];
+  else if (clock.kind === 'offer' && ac.offer) delete ac.offer.deadlines[clock.actor];
+  else if (clock.kind === 'setup') ac.setup = null;
+  else if (clock.kind === 'turn') ac.turn = null;
+}
+
+export function expireActionTimers(g, now = Date.now()) {
+  const expired = [];
+  if (!g || g.winner != null || !normalizeActionSeconds(g.settings?.actionSeconds)) return expired;
+  for (let guard = 0; guard < 64; guard++) {
+    syncActionClocks(g, now);
+    const clock = actionClockEntries(g).find(entry => entry.deadline <= now);
+    if (!clock) break;
+    let handled = false;
+    if (clock.kind === 'discard') handled = autoDiscardOne(g, clock.actor, now);
+    else if (clock.kind === 'offer') handled = autoRejectOffer(g, clock.actor, now);
+    else if (clock.kind === 'setup') handled = autoSetupStep(g, clock.actor, now);
+    else if (clock.kind === 'turn') handled = autoEndTimedOutTurn(g, clock.actor, now);
+    if (!handled) {
+      // Do not spin on an impossible transition: offer a fresh window instead.
+      resetExpiredClock(g, clock);
+      syncActionClocks(g, now);
+      break;
+    }
+    expired.push({ actor: clock.actor, kind: clock.kind, deadline: clock.deadline });
+  }
+  return expired;
+}
+
 // ---------- 序列化（按视角脱敏）----------
 export function serialize(g, viewerId) {
   const vi = g.players.findIndex(p => p.id === viewerId);
@@ -796,6 +977,7 @@ export function serialize(g, viewerId) {
   return {
     id: g.id, settings: g.settings, phase: g.phase, turn: g.turn, winner: g.winner,
     startedAt: g.startedAt, endedAt: g.endedAt, serverNow: Date.now(),
+    timers: actionTimers(g),
     bank: g.bank,
     devPlayed: g.devPlayedTurn === g.turn,
     map: {

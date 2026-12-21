@@ -12,7 +12,8 @@
     "start": "node server.js",
     "build": "node scripts/build-sea.mjs",
     "test": "node --test test/*.test.js",
-    "test:ui": "node test/ui-smoke.mjs"
+    "test:ui": "node test/ui-smoke.mjs",
+    "test:timer-ui": "node test/action-timer-ui.mjs"
   },
   "dependencies": {
     "ws": "^8.21.3"
