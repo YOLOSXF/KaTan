@@ -39,6 +39,8 @@ try{
   const tap=async(x,y)=>{await touch('touchStart',[{x,y,id:1}]);await touch('touchEnd',[]);await pause(60);};
   const tapElement=async selector=>{const pos=await run(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()`);await tap(...pos);};
   await call('Page.enable');await call('Runtime.enable');await viewport(1440,960);
+  await until("typeof terrainImages!=='undefined'&&Object.keys(terrainImages).length===6&&Object.values(terrainImages).every(i=>i.complete&&i.naturalWidth===444&&i.naturalHeight===512)");
+  assert.equal(await run("fetch('/assets/terrain/wood.webp').then(r=>r.headers.get('content-type'))"),'image/webp','terrain art is served with image/webp');
   await until("document.querySelector('#nameInput')");await screenshot('lobby-desktop');await viewport(390,844,true);await screenshot('lobby-mobile');await viewport(1440,960);
   await run("$('#nameInput').value='海岸旅人';$('#nameInput').dispatchEvent(new Event('input'));$('#createBtn').click()");
   await until("document.querySelector('#roomView')&&!$('#roomView').hidden");
@@ -262,17 +264,24 @@ try{
     assert.equal(await run('robberMotion'),null,'reduced motion places robber immediately');
     await call('Emulation.setEmulatedMedia',{features:[]});
   }
+  const terrainDrawMs={};let smallHighlightState=null;
   for(const [mapSize,count,ports] of [['small',19,9],['medium',30,11],['large',37,12],['epic',61,18],['twin',73,20]]) {
     const game=createGame({mapSize,targetVP:10,startBonus:'none',playerNames:['海岸旅人','地图对手']});
-    const state=serialize(game,game.players[0].id);
+    const state=serialize(game,game.players[0].id);if(mapSize==='small')smallHighlightState=state;
     assert.equal(state.map.hexes.length,count);assert.equal(state.map.ports.length,ports);
     await run(`S=${JSON.stringify(state)};pickMode=null;pendingBuild=null;render()`);
     for(const [width,height,name] of [[1440,960,'desktop'],[390,844,'mobile']]) {
       await viewport(width,height,width<600);await run('fitBoard();drawBoard()');
       assert.equal(await run('S.map.ports.every(p=>{const [x,y]=W2S(...portPosition(p)),r=view.scale*.3;return x-r>=0&&x+r<=cv.clientWidth&&y-r>=0&&y+r<=cv.clientHeight})'),true,`${mapSize} ports stay in ${name} viewport`);
+      if(name==='desktop')terrainDrawMs[mapSize]=await run(`(()=>{const t=performance.now();for(let i=0;i<12;i++)drawBoard();return +((performance.now()-t)/12).toFixed(2)})()`);
       await screenshot(`map-${mapSize}-${name}`);
     }
   }
+  await viewport(1440,960);
+  await run(`S=${JSON.stringify(smallHighlightState)};S.phase='play';S.dice={a:3,b:4,when:Date.now()};S.rolled=true;S.needMoveRobber=true;S.current=S.viewer;render()`);
+  await screenshot('terrain-highlights');
+  await run(`S=${JSON.stringify(smallHighlightState)};S.phase='play';S.dice={a:2,b:3,when:Date.now()};S.rolled=true;S.current=S.viewer;S.legal=null;S.needMoveRobber=false;S.eventPending=false;render()`);
+  await screenshot('terrain-dice-highlight');
   const crowded=createGame({mapSize:'large',targetVP:10,startBonus:'none',playerNames:Array.from({length:8},(_,i)=>'开拓者 '+(i+1))});
   while(crowded.phase==='setup') {
     const index=serialize(crowded,null).legal.setupPlayer,id=crowded.players[index].id;
@@ -353,7 +362,7 @@ try{
   await until("typeof S!=='undefined'&&S?.viewer===0");
   assert.equal(await run('myToken'),originalToken,'normal room link resumes the player seat');
   assert.deepEqual(errors,[],'browser runtime errors');
-  console.log(JSON.stringify({passed:true,canvasClicks,players:3,touchChecks:['setup-confirm','pinch-with-pan','single-finger-pan','tap-after-pinch','discard-cards','trade-stepper'],viewports:['1440×960','390×844','320×844','320×568','768×844','844×390'],featureChecks:['trade-inventory','unavailable-reasons','sidebar-eight-players','turn-card-sort-motion','dock-hover','ai-only-room','mixed-room-eight','per-seat-difficulty','role-switch-reload','lobby-watch','spectator-token-isolation','spectator-host-reload','dice-roll-center-return','dice-roll-dedup','dice-roll-cancel','dice-roll-reduced-motion'],screenshots:output,browserErrors:errors},null,2));
+  console.log(JSON.stringify({passed:true,canvasClicks,players:3,touchChecks:['setup-confirm','pinch-with-pan','single-finger-pan','tap-after-pinch','discard-cards','trade-stepper'],viewports:['1440×960','390×844','320×844','320×568','768×844','844×390'],featureChecks:['trade-inventory','unavailable-reasons','sidebar-eight-players','turn-card-sort-motion','dock-hover','ai-only-room','mixed-room-eight','per-seat-difficulty','role-switch-reload','lobby-watch','spectator-token-isolation','spectator-host-reload','dice-roll-center-return','dice-roll-dedup','dice-roll-cancel','dice-roll-reduced-motion','watercolor-terrain-art'],terrainDrawMs,screenshots:output,browserErrors:errors},null,2));
 } finally {
   socket?.terminate();chrome.kill();server.kill();
   await pause(200);try{fs.rmSync(profile,{recursive:true,force:true});}catch{}

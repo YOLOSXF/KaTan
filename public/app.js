@@ -984,6 +984,14 @@ const PAL = {
 const resourceImages = Object.fromEntries([...RES, 'desert'].map(r => {
   const img = new Image(); img.onload = () => { if (S) drawBoard(); }; img.src = `/assets/${r}.svg`; return [r,img];
 }));
+const TERRAIN_DRAW_WIDTH = Math.sqrt(3) * 198, TERRAIN_DRAW_HEIGHT = 198 * 2;
+const terrainImages = Object.fromEntries([...RES, 'desert'].map(r => {
+  const img = new Image();
+  img.decoding = 'async';
+  img.onload = () => { if (S) drawBoard(); };
+  img.src = `/assets/terrain/${r}.webp`;
+  return [r, img];
+}));
 
 // Derive piece shading from the actual player color, keeping canvas and UI consistent.
 const srOf = color => {
@@ -1105,25 +1113,48 @@ function drawBoard() {
   for (const h of S.map.hexes) {
     const [cx, cy] = W2S(h.x, h.y);
     ctx.save(); ctx.translate(cx, cy); ctx.scale(k, k);
-    const pal = PAL[h.resource] || PAL.desert;
-    ctx.shadowColor = 'rgba(41,79,61,.19)'; ctx.shadowBlur = 18; ctx.shadowOffsetY = 8;
-    ctx.fillStyle = '#f6f2df'; ctx.fill(hexP(198));
-    ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
-    ctx.fillStyle = pal[0]; ctx.fill(hexP(187));
-    const g = ctx.createLinearGradient(-100,-160,140,140);
-    g.addColorStop(0,pal[2]); g.addColorStop(1,pal[1]); ctx.fillStyle=g;ctx.fill(hexP(181));
-    ctx.strokeStyle = '#ffffff45'; ctx.lineWidth=2; ctx.stroke(hexP(176));
     const blocked = h.id === S.map.robber;
-    if (S.dice && S.rolled && h.number === S.dice.a + S.dice.b && !blocked) {
-      ctx.strokeStyle = '#fbf6d3';ctx.lineWidth=9;ctx.stroke(hexP(180));
+    const pal = PAL[h.resource] || PAL.desert;
+    const terrain = terrainImages[h.resource] || terrainImages.desert;
+    if (terrain?.complete && terrain.naturalWidth) {
+      ctx.save();
+      ctx.shadowColor = 'rgba(35,61,44,.24)'; ctx.shadowBlur = 16; ctx.shadowOffsetY = 7;
+      ctx.globalAlpha = blocked ? .68 : 1;
+      ctx.drawImage(terrain, -TERRAIN_DRAW_WIDTH / 2, -TERRAIN_DRAW_HEIGHT / 2, TERRAIN_DRAW_WIDTH, TERRAIN_DRAW_HEIGHT);
+      ctx.restore();
+    } else {
+      ctx.shadowColor = 'rgba(41,79,61,.19)'; ctx.shadowBlur = 18; ctx.shadowOffsetY = 8;
+      ctx.fillStyle = '#f6f2df'; ctx.fill(hexP(198));
+      ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
+      ctx.fillStyle = pal[0]; ctx.fill(hexP(187));
+      const g = ctx.createLinearGradient(-100,-160,140,140);
+      g.addColorStop(0,pal[2]); g.addColorStop(1,pal[1]); ctx.fillStyle=g;ctx.fill(hexP(181));
+      ctx.strokeStyle = '#ffffff45'; ctx.lineWidth=2; ctx.stroke(hexP(176));
+      const img=resourceImages[h.resource];
+      if (img?.complete && img.naturalWidth) { ctx.globalAlpha=blocked?.62:1;ctx.drawImage(img,-80,-149,160,134);ctx.globalAlpha=1; }
     }
-    if (T.hexes.has(h.id)) { ctx.strokeStyle=`rgba(49,113,89,${.3+.4*pulse})`;ctx.lineWidth=10;ctx.stroke(hexP(190)); }
-    const img=resourceImages[h.resource];
-    if (img?.complete && img.naturalWidth) { ctx.globalAlpha=blocked?.62:1;ctx.drawImage(img,-80,-149,160,134);ctx.globalAlpha=1; }
+    if (S.dice && S.rolled && h.number === S.dice.a + S.dice.b && !blocked) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(255,227,126,.12)'; ctx.fill(hexP(186));
+      ctx.shadowColor = 'rgba(255,183,49,.95)'; ctx.shadowBlur = 16;
+      ctx.strokeStyle = 'rgba(255,239,178,.98)'; ctx.lineWidth = 9; ctx.stroke(hexP(182));
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = 'rgba(255,255,255,.75)'; ctx.lineWidth = 2.2; ctx.stroke(hexP(178));
+      ctx.restore();
+    }
+    if (T.hexes.has(h.id)) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(39,97,74,.55)'; ctx.lineWidth = 13; ctx.stroke(hexP(186));
+      ctx.strokeStyle = `rgba(151,224,173,${.5+.4*pulse})`; ctx.lineWidth = 6; ctx.stroke(hexP(186));
+      ctx.restore();
+    }
     if(h.number) {
       const hot=[6,8].includes(h.number), y=blocked?103:67;
+      ctx.save();
+      ctx.shadowColor = 'rgba(48,37,16,.3)'; ctx.shadowBlur = 8; ctx.shadowOffsetY = 2;
       ctx.beginPath();ctx.arc(0,y,42,0,Math.PI*2);ctx.fillStyle='#fffbea';ctx.fill();
-      ctx.strokeStyle='#a49b723b';ctx.lineWidth=2;ctx.stroke();
+      ctx.restore();
+      ctx.beginPath();ctx.arc(0,y,42,0,Math.PI*2);ctx.strokeStyle='#b5a074';ctx.lineWidth=2.5;ctx.stroke();
       ctx.fillStyle=hot?'#b3604d':'#4c6250';ctx.font='600 54px Georgia, serif';ctx.fillText(String(h.number),0,y-4);
       const count=6-Math.abs(7-h.number);
       for(let i=0;i<count;i++){ctx.beginPath();ctx.arc((i-(count-1)/2)*10,y+25,2.9,0,Math.PI*2);ctx.fill();}

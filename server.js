@@ -31,7 +31,7 @@ const WS_MESSAGE_WINDOW_MS = 1000;
 const WS_MESSAGE_LIMIT = 120;
 if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) throw new Error('PORT 必须是 1–65535 的整数');
 const AI_CONFIG = { ...DEFAULT_AI_CONFIG };
-const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json' };
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.json': 'application/json' };
 
 const rooms = new Map(); // code -> { players: [{ws,name,color}], game, started, settings, hostToken }
 const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // 4 位纯大写房间码（去掉易混字符）
