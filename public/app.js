@@ -38,7 +38,7 @@ const ICON_PATHS = {
   dice: '<rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8" cy="8" r="1"/><circle cx="16" cy="8" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="8" cy="16" r="1"/><circle cx="16" cy="16" r="1"/>'
 };
 function icon(type) { return `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${ICON_PATHS[type] || ICON_PATHS.cards}</svg>`; }
-function resourceIcon(r) { return `<img class="resource-icon" src="/assets/${r}.svg" alt="${CN[r]}" draggable="false"/>`; }
+function resourceIcon(r) { return `<img class="resource-icon" src="/assets/resources/${r}.webp" alt="${CN[r]}" draggable="false" onerror="this.onerror=null;this.src='/assets/${r}.svg'"/>`; }
 let actionPending = false, retryAllowed = true, lastDiceStamp = null, pendingBuild = null;
 const DICE_MIN_ROLL_MS = 700, DICE_REMOTE_ROLL_MS = 650, DICE_SETTLE_MS = 480,
   DICE_RESULT_HOLD_MS = 350, DICE_RETURN_MS = 320, DICE_WAIT_TIMEOUT_MS = 8000,
@@ -982,7 +982,10 @@ const PAL = {
   desert: ['#b49776', '#cfb28a', '#ead5b4'],
 };
 const resourceImages = Object.fromEntries([...RES, 'desert'].map(r => {
-  const img = new Image(); img.onload = () => { if (S) drawBoard(); }; img.src = `/assets/${r}.svg`; return [r,img];
+  const img = new Image();
+  img.onload = () => { if (S) drawBoard(); };
+  img.src = r === 'desert' ? '/assets/desert.svg' : `/assets/resources/${r}.webp`;
+  return [r,img];
 }));
 const TERRAIN_DRAW_WIDTH = Math.sqrt(3) * 198, TERRAIN_DRAW_HEIGHT = 198 * 2;
 const terrainImages = Object.fromEntries([...RES, 'desert'].map(r => {
@@ -1158,7 +1161,8 @@ function drawBoard() {
       g.addColorStop(0,pal[2]); g.addColorStop(1,pal[1]); ctx.fillStyle=g;ctx.fill(hexP(181));
       ctx.strokeStyle = '#ffffff45'; ctx.lineWidth=2; ctx.stroke(hexP(176));
       const img=resourceImages[h.resource];
-      if (img?.complete && img.naturalWidth) { ctx.globalAlpha=blocked?.62:1;ctx.drawImage(img,-80,-149,160,134);ctx.globalAlpha=1; }
+      const iw = h.resource === 'desert' ? 160 : 140, ih = h.resource === 'desert' ? 134 : 140;
+      if (img?.complete && img.naturalWidth) { ctx.globalAlpha=blocked?.62:1;ctx.drawImage(img,-iw/2,-149,iw,ih);ctx.globalAlpha=1; }
     }
     if (S.dice && S.rolled && h.number === S.dice.a + S.dice.b && !blocked) {
       ctx.save();
@@ -1216,8 +1220,8 @@ function drawBoard() {
     if (port.type === '3') { ctx.font = 'bold 40px system-ui'; ctx.fillText('3:1', 0, 2); }
     else {
       const portImage = resourceImages[port.type.slice(2)];
-      if(portImage?.complete && portImage.naturalWidth) ctx.drawImage(portImage,-32,-42,64,51);
-      ctx.font = 'bold 30px system-ui'; ctx.fillText('2:1', 0, 24);
+      if(portImage?.complete && portImage.naturalWidth) ctx.drawImage(portImage,-29,-45,58,58);
+      ctx.font = 'bold 29px system-ui'; ctx.fillText('2:1', 0, 31);
     }
     ctx.restore();
   }
