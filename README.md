@@ -112,6 +112,7 @@ npm run build
 | `CATAN_DISCONNECT_TAKEOVER_MS` | 断线后交给规则 Bot 临时接管的等待时间（毫秒） | `15000` |
 | `CATAN_UNCLAIMED_ROOM_MS` | 新建后无人加入的房间保留时间（毫秒） | `60000` |
 | `CATAN_MAX_ROOMS` | 服务器同时存在的房间数上限 | `500` |
+| `CATAN_BOT_ROLL_PAUSE_MS` | AI 掷骰后延迟下一步行动的毫秒数，用于完整展示骰子与资源产出动画；设为 `0` 可关闭 | `3600` |
 
 例如 OpenAI Responses 使用 `CATAN_AI_API_MODE=responses`、`CATAN_AI_BASE_URL=https://api.openai.com/v1`；Anthropic Messages 使用 `CATAN_AI_API_MODE=anthropic`、`CATAN_AI_BASE_URL=https://api.anthropic.com/v1`。两者仍使用 `CATAN_AI_MODEL`、`CATAN_AI_KEY` 和各档模型覆盖变量。API 模式对本服务的所有模型档位统一生效；低档不请求模型。Responses 优先请求 JSON 输出，若接口明确不支持则退回文本 JSON；Anthropic Messages 要求模型输出 JSON 文本，服务端仍检查动作与工具调用是否合法。参考 [OpenAI Responses 文档](https://developers.openai.com/api/docs/guides/structured-outputs)及 [Anthropic Messages 文档](https://platform.claude.com/docs/en/api/messages/create)。
 
