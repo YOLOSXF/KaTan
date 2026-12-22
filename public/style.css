@@ -2519,39 +2519,56 @@ footer#actionbar {
 
 .tp-action {
   position:absolute;
-  top:81.6%;
-  height:11.9%;
+  top:84.3%;
+  height:10.4%;
   padding:0;
   border:0;
-  border-radius:20px;
+  border-radius:0;
   background:transparent;
   cursor:pointer;
   -webkit-tap-highlight-color:transparent;
+  --tp-btn-shape:polygon(8% 0,92% 0,100% 20%,100% 80%,92% 100%,8% 100%,0 80%,0 20%);
 }
 
-.tp-action.tp-reject { left:22.2%; width:25.6%; }
-.tp-action.tp-accept { left:51.7%; width:25.8%; }
+.tp-action.tp-reject { left:21.7%; width:25.2%; }
+.tp-action.tp-accept { left:51.6%; width:25.9%; }
 
-.tp-action::after,
-.tp-close::after {
+.tp-action::before {
   content:"";
   position:absolute;
-  inset:2%;
-  border-radius:24px;
+  inset:0;
+  clip-path:var(--tp-btn-shape);
+  background:transparent;
   pointer-events:none;
-  transition:box-shadow .16s ease,background .16s ease;
+  transition:background .16s ease;
+}
+
+.tp-action::after {
+  content:"";
+  position:absolute;
+  inset:-1%;
+  padding:clamp(2px,.22cqw,3.5px);
+  background:linear-gradient(180deg,#fff8da,#ffe393);
+  clip-path:var(--tp-btn-shape);
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+  -webkit-mask-composite:xor;
+  mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+  mask-composite:exclude;
+  opacity:0;
+  pointer-events:none;
+  transition:opacity .16s ease,filter .16s ease;
 }
 
 .tp-action:hover::after,
-.tp-action:focus-visible::after {
-  box-shadow:inset 0 0 0 3px #fff5c8,0 0 18px #ffd468;
-}
+.tp-action:focus-visible::after { opacity:1; filter:drop-shadow(0 0 6px #ffd468); }
 
 .tp-action:focus-visible,
 .tp-close:focus-visible { outline:none; }
 
 .tp-action[aria-disabled="true"] { cursor:not-allowed; }
-.tp-action[aria-disabled="true"]::after { background:#f1e0bea8; }
+.tp-action[aria-disabled="true"]::before { background:#f1e0bea8; }
+.tp-action[aria-disabled="true"]:hover::after,
+.tp-action[aria-disabled="true"]:focus-visible::after { opacity:0; }
 
 .tp-close {
   position:absolute;
@@ -2567,7 +2584,15 @@ footer#actionbar {
   -webkit-tap-highlight-color:transparent;
 }
 
-.tp-close::after { border-radius:50%; }
+.tp-close::after {
+  content:"";
+  position:absolute;
+  inset:2%;
+  border-radius:50%;
+  pointer-events:none;
+  transition:box-shadow .16s ease;
+}
+
 .tp-close:hover::after,
 .tp-close:focus-visible::after { box-shadow:inset 0 0 0 3px #fff5c8,0 0 18px #ffd468; }
 
