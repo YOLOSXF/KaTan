@@ -293,7 +293,8 @@ try {
     assert.equal(trade.hasBadge, false, `trade timer has no hourglass badge at ${name}`);
     assert.ok(trade.timerLeft >= 0 && trade.timerRight <= trade.vw, `trade timer fits ${name} width`);
     assert.ok(Math.abs((trade.timerLeft + trade.timerRight) / 2 - (trade.cardLeft + trade.cardRight) / 2) <= 1, `trade timer is horizontally centered at ${name}`);
-    assert.ok(trade.timerTop >= trade.cardTop && trade.timerBottom <= trade.scrollTop + 1, `trade timer sits above the scroll area at ${name}`);
+    assert.ok(trade.timerTop >= trade.cardTop - 1 && trade.timerTop <= trade.cardTop + 2, `trade timer hugs the top edge at ${name} (${trade.timerTop - trade.cardTop}px)`);
+    assert.ok(trade.timerBottom <= trade.scrollTop + 1, `trade timer sits above the scroll area at ${name}`);
     assert.ok(trade.scrollBottom <= trade.vh + 1, `trade scroll area stays in viewport at ${name}`);
     assert.equal(trade.scroll, true, `trade composer causes no page overflow at ${name}`);
     assert.ok(trade.progress > 0 && trade.progress <= 1, `trade timer progress is valid at ${name}`);

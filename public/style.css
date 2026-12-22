@@ -747,7 +747,7 @@ input[type=checkbox] {
 
 .turn-timer--trade {
   align-self:center;
-  margin-bottom:10px;
+  margin:-27px 0 10px;
 }
 
 @keyframes timerPanelPulse {
@@ -3162,6 +3162,9 @@ footer#actionbar {
     min-width:86px;
     padding:5px 12px 9px;
     border-radius:10px;
+  }
+  .turn-timer--trade {
+    margin-top:-22px;
   }
   .turn-timer--dialog .timer-label,
   .turn-timer--trade .timer-label {
