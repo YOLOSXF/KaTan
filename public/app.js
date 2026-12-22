@@ -402,7 +402,7 @@ function actionTimerLabel(timer) {
   if (timer.kind === 'offer') return own ? '回应交易' : `${who} 回应交易`;
   return own ? '你的行动' : `${who} 的行动`;
 }
-const TIMER_BADGE_HTML = '<img class="timer-badge" src="/assets/ui/action-timer-badge.webp" alt="" draggable="false" aria-hidden="true"><span class="timer-panel"><span class="timer-label"></span><b class="timer-value"></b><span class="timer-progress" aria-hidden="true"><i></i></span></span>';
+const TIMER_INNER_HTML = '<span class="timer-label"></span><b class="timer-value"></b><span class="timer-progress" aria-hidden="true"><i></i></span>';
 function renderTurnTimer() {
   const elements = document.querySelectorAll('[data-turn-timer]');
   if (!elements.length) return;
@@ -433,7 +433,7 @@ function renderTurnTimer() {
     let labelEl = el.querySelector('.timer-label');
     let valueEl = el.querySelector('.timer-value');
     if (!labelEl || !valueEl) {
-      el.innerHTML = TIMER_BADGE_HTML;
+      el.innerHTML = TIMER_INNER_HTML;
       labelEl = el.querySelector('.timer-label');
       valueEl = el.querySelector('.timer-value');
     }
@@ -1401,7 +1401,7 @@ function closeDevCardTips(except = null) {
   }
 }
 function closeModal() { clearDevPress(); closeDevCardTips(); modalKind = null; $('#modal').hidden = true; if (modalFocus?.isConnected) modalFocus.focus(); }
-function openModal(html, kind = 'x') { clearDevPress(); closeDevCardTips(); if ($('#modal').hidden) modalFocus = document.activeElement; modalKind = kind; $('#modalCard').innerHTML = html; $('#modal').hidden = false; $('#modalCard').focus({preventScroll:true}); }
+function openModal(html, kind = 'x') { clearDevPress(); closeDevCardTips(); if ($('#modal').hidden) modalFocus = document.activeElement; modalKind = kind; $('#modalCard').innerHTML = html; $('#modal').hidden = false; $('#modalCard').focus({preventScroll:true}); renderTurnTimer(); }
 $('#modal').addEventListener('click', e => { if (e.target.id === 'modal' && modalKind !== 'discard') closeModal(); });
 document.addEventListener('pointerdown', e => {
   clearDevPress();
@@ -1470,7 +1470,7 @@ window.openTrade = () => {
   const rate = (g) => me().ports?.[g] || 4;
   const bundleInputs = (prefix, max) => RES.map(res => `<div class="trade-res-row"><span class="trade-res-label">${resourceIcon(res)}<span>${CN[res]}<small id="${prefix}_state_${res}"></small></span></span><div class="stepper"><button type="button" aria-label="减少${CN[res]}" onclick="tradeStep('${prefix}_${res}',-1)">−</button><input aria-label="${prefix==='give'?'给出':'想要'}${CN[res]}数量" id="${prefix}_${res}" type="number" min="0" max="${max(res)}" value="0" readonly tabindex="-1"><button type="button" aria-label="增加${CN[res]}" onclick="tradeStep('${prefix}_${res}',1)">＋</button></div></div>`).join('');
   const targetInputs = S.players.map((p, i) => i === S.viewer ? '' : `<label class="trade-person"><input type="checkbox" class="trade-target" value="${i}" checked><span class="dot" style="background:${p.color}"></span>${esc(p.name)}</label>`).join('');
-  openModal(`<div class="trade-scroll"><span class="eyebrow">A FAIR EXCHANGE</span><h3>让每一张资源，物尽其用</h3>
+  openModal(`<div id="tradeTimer" class="turn-timer turn-timer--trade" data-turn-timer role="timer" aria-live="off" hidden></div><div class="trade-scroll"><span class="eyebrow">A FAIR EXCHANGE</span><h3>让每一张资源，物尽其用</h3>
     <div class="trade-inventory" aria-label="我的资源与银行库存">${RES.map(res => `<div class="res-${res}">${resourceIcon(res)}<span>${CN[res]}</span><strong id="stock_${res}"></strong><small id="bank_stock_${res}"></small></div>`).join('')}</div>
     <div class="trade-title">银行交易 <span>有港口时自动采用最优比例</span></div>
     <div class="mrow">出 <select id="bg"></select><b id="bn">4</b> 张 → 得 1 张 <select id="bw"></select>

@@ -123,7 +123,7 @@ try {
     const headerFit = await run(`(()=>{
       const t=$('#turnTimer').getBoundingClientRect(),turn=$('#turnBanner').getBoundingClientRect(),h=$('.game-header').getBoundingClientRect(),right=$('.game-header .hright').getBoundingClientRect();
       const info=$('.mobile-info-btn')?.getBoundingClientRect();
-      return {left:t.left,right:t.right,top:t.top,bottom:t.bottom,vw:innerWidth,vh:innerHeight,turnLeft:turn.left,turnRight:turn.right,headTop:h.top,headBottom:h.bottom,controlsLeft:right.left,infoLeft:info?.left??null,infoTop:info?.top??null,overlay:getComputedStyle($('#turnBanner')).position==='absolute',scroll:document.documentElement.scrollWidth<=innerWidth,badgeLoaded:$('#turnTimer .timer-badge')?.complete&&$('#turnTimer .timer-badge')?.naturalWidth>0};
+      return {left:t.left,right:t.right,top:t.top,bottom:t.bottom,vw:innerWidth,vh:innerHeight,turnLeft:turn.left,turnRight:turn.right,headTop:h.top,headBottom:h.bottom,controlsLeft:right.left,infoLeft:info?.left??null,infoTop:info?.top??null,overlay:getComputedStyle($('#turnBanner')).position==='absolute',scroll:document.documentElement.scrollWidth<=innerWidth,hasBadge:!!$('#turnTimer .timer-badge')};
     })()`);
     assert.equal(headerFit.scroll, true, `header timer causes no horizontal page overflow at ${width}px`);
     assert.ok(headerFit.left >= 0 && headerFit.right <= headerFit.vw, `header timer fits ${width}px viewport`);
@@ -134,7 +134,7 @@ try {
       assert.ok(headerFit.top >= headerFit.headTop - 1 && headerFit.bottom <= headerFit.headBottom + 1, `header timer stays inside header at ${width}px`);
       assert.ok(headerFit.turnRight <= headerFit.controlsLeft + 1, `header timer does not overlap controls at ${width}px`);
     }
-    assert.equal(headerFit.badgeLoaded, true, `hourglass badge loads at ${width}px`);
+    assert.equal(headerFit.hasBadge, false, `timer plaque has no hourglass badge at ${width}px`);
     await screenshot(`action-timer-header-${width}`);
   }
   await viewport(1440, 960);
@@ -236,14 +236,14 @@ try {
         timerLeft:timer.left,timerRight:timer.right,timerTop:timer.top,timerBottom:timer.bottom,
         vw:innerWidth,vh:innerHeight,scroll:document.documentElement.scrollWidth<=innerWidth,
         progress:Number($('#offerDialogTimer').style.getPropertyValue('--timer-progress')),
-        badgeLoaded:$('#offerDialogTimer .timer-badge')?.complete&&$('#offerDialogTimer .timer-badge')?.naturalWidth>0
+        hasBadge:!!$('#offerDialogTimer .timer-badge')
       };
     })()`);
     assert.equal(overlay.open, true, `trade dialog open at ${name}`);
     assert.equal(overlay.visible, true, `dialog countdown visible at ${name}`);
     assert.equal(overlay.label, '回应交易');
     assert.match(overlay.value, /^00:(1\d|20)$/);
-    assert.equal(overlay.badgeLoaded, true, `hourglass badge loads at ${name}`);
+    assert.equal(overlay.hasBadge, false, `dialog timer has no hourglass badge at ${name}`);
     assert.ok(overlay.timerLeft >= 0 && overlay.timerRight <= overlay.vw, `dialog countdown fits ${name} width`);
     assert.ok(overlay.timerTop >= 0 && overlay.timerBottom <= overlay.vh, `dialog countdown fits ${name} height`);
     assert.ok(overlay.cardLeft >= 0 && overlay.cardRight <= overlay.vw, `trade card fits ${name} width`);
@@ -259,6 +259,58 @@ try {
     S.offer=s.offer;S.lastOffer=s.lastOffer;S.eventPending=s.eventPending;S.phase=s.phase;S.current=s.current;
     S.timers=s.timers;S.serverNow=s.now;clockReceivedAt=s.at;
     offerDialogDismissedKey='';offerDialogRenderKey='';hideOfferDialog();renderOfferBar();renderTurnTimer();
+  })()`);
+  await viewport(1440, 960);
+
+  // Trade composer panel: the same plaque sits above its scroll area and remains
+  // visible while the resource form scrolls.
+  await run(`(()=>{
+    window._timerTradeReal={offer:S.offer,lastOffer:S.lastOffer,eventPending:S.eventPending,phase:S.phase,current:S.current,rolled:S.rolled,timers:S.timers,now:S.serverNow,at:clockReceivedAt};
+    S.offer=null;S.lastOffer=null;S.eventPending=false;S.phase='play';S.current=S.viewer;S.rolled=true;
+    S.timers=[{actor:S.viewer,kind:'turn',deadline:S.serverNow+20000}];
+    clockReceivedAt=performance.now();
+    openTrade();
+  })()`);
+  for (const [width, height, mobile, name] of [[1440, 960, false, 'desktop'], [390, 844, true, 'mobile-390'], [320, 568, true, 'mobile-320'], [844, 390, true, 'landscape']]) {
+    await viewport(width, height, mobile);
+    await pause(200);
+    const trade = await run(`(()=>{
+      const timer=$('#tradeTimer').getBoundingClientRect(),card=$('#modalCard').getBoundingClientRect(),scroll=document.querySelector('.trade-scroll').getBoundingClientRect();
+      return {
+        modalOpen:!$('#modal').hidden,visible:!$('#tradeTimer').hidden,
+        label:$('#tradeTimer .timer-label')?.textContent,value:$('#tradeTimer .timer-value')?.textContent,
+        hasBadge:!!$('#tradeTimer .timer-badge'),
+        timerLeft:timer.left,timerRight:timer.right,timerTop:timer.top,timerBottom:timer.bottom,
+        cardLeft:card.left,cardRight:card.right,cardTop:card.top,cardBottom:card.bottom,
+        scrollTop:scroll.top,scrollBottom:scroll.bottom,vw:innerWidth,vh:innerHeight,
+        scroll:document.documentElement.scrollWidth<=innerWidth,progress:Number($('#tradeTimer').style.getPropertyValue('--timer-progress'))
+      };
+    })()`);
+    assert.equal(trade.modalOpen, true, `trade composer is open at ${name}`);
+    assert.equal(trade.visible, true, `trade composer countdown visible at ${name}`);
+    assert.equal(trade.label, '你的回合');
+    assert.match(trade.value, /^00:(1\d|20)$/);
+    assert.equal(trade.hasBadge, false, `trade timer has no hourglass badge at ${name}`);
+    assert.ok(trade.timerLeft >= 0 && trade.timerRight <= trade.vw, `trade timer fits ${name} width`);
+    assert.ok(trade.timerTop >= trade.cardTop && trade.timerBottom <= trade.scrollTop + 1, `trade timer sits above the scroll area at ${name}`);
+    assert.ok(trade.scrollBottom <= trade.vh + 1, `trade scroll area stays in viewport at ${name}`);
+    assert.equal(trade.scroll, true, `trade composer causes no page overflow at ${name}`);
+    assert.ok(trade.progress > 0 && trade.progress <= 1, `trade timer progress is valid at ${name}`);
+    if (name === 'mobile-390' || name === 'mobile-320') {
+      const before = trade.timerTop;
+      await run("document.querySelector('.trade-scroll').scrollTop=260");
+      const after = await run("$('#tradeTimer').getBoundingClientRect().top");
+      assert.ok(Math.abs(after - before) < 1, `trade timer stays fixed while the form scrolls at ${name}`);
+      await run("document.querySelector('.trade-scroll').scrollTop=0");
+    }
+    await screenshot(`action-timer-trade-${name}`);
+  }
+  await run(`(()=>{
+    closeModal();
+    const s=window._timerTradeReal;
+    S.offer=s.offer;S.lastOffer=s.lastOffer;S.eventPending=s.eventPending;S.phase=s.phase;S.current=s.current;S.rolled=s.rolled;
+    S.timers=s.timers;S.serverNow=s.now;clockReceivedAt=s.at;
+    renderTurnTimer();
   })()`);
   await viewport(1440, 960);
 
