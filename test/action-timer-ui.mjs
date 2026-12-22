@@ -117,6 +117,28 @@ try {
   assert.ok(first.remaining > 20000 && first.remaining <= 30500, `setup countdown starts near 30s (${first.remaining}ms)`);
   assert.match(first.aria, /你的摆放，剩余 \d+ 秒/);
 
+  for (const [width, height, mobile] of [[1024, 768, false], [768, 844, true], [640, 800, false]]) {
+    await viewport(width, height, mobile);
+    await pause(200);
+    const headerFit = await run(`(()=>{
+      const t=$('#turnTimer').getBoundingClientRect(),turn=$('#turnBanner').getBoundingClientRect(),h=$('.game-header').getBoundingClientRect(),right=$('.game-header .hright').getBoundingClientRect();
+      const info=$('.mobile-info-btn')?.getBoundingClientRect();
+      return {left:t.left,right:t.right,top:t.top,bottom:t.bottom,vw:innerWidth,vh:innerHeight,turnLeft:turn.left,turnRight:turn.right,headTop:h.top,headBottom:h.bottom,controlsLeft:right.left,infoLeft:info?.left??null,infoTop:info?.top??null,overlay:getComputedStyle($('#turnBanner')).position==='absolute',scroll:document.documentElement.scrollWidth<=innerWidth,badgeLoaded:$('#turnTimer .timer-badge')?.complete&&$('#turnTimer .timer-badge')?.naturalWidth>0};
+    })()`);
+    assert.equal(headerFit.scroll, true, `header timer causes no horizontal page overflow at ${width}px`);
+    assert.ok(headerFit.left >= 0 && headerFit.right <= headerFit.vw, `header timer fits ${width}px viewport`);
+    if (headerFit.overlay) {
+      assert.ok(headerFit.top >= headerFit.headBottom - 1 && headerFit.bottom <= headerFit.vh, `overlay timer stays below the header at ${width}px`);
+      if (headerFit.infoLeft != null) assert.ok(headerFit.right <= headerFit.infoLeft - 2, `overlay timer avoids the info button at ${width}px`);
+    } else {
+      assert.ok(headerFit.top >= headerFit.headTop - 1 && headerFit.bottom <= headerFit.headBottom + 1, `header timer stays inside header at ${width}px`);
+      assert.ok(headerFit.turnRight <= headerFit.controlsLeft + 1, `header timer does not overlap controls at ${width}px`);
+    }
+    assert.equal(headerFit.badgeLoaded, true, `hourglass badge loads at ${width}px`);
+    await screenshot(`action-timer-header-${width}`);
+  }
+  await viewport(1440, 960);
+
   // Synchronous snapshot mutations validate urgent/expired/other-player labels without waiting.
   const states = await run(`(()=>{
     const saved={timers:S.timers,now:S.serverNow,at:clockReceivedAt};
@@ -146,6 +168,10 @@ try {
   assert.notEqual(states.otherLabel, '你的回合');
   assert.equal(states.discardLabel, '你的弃牌');
   assert.equal(states.restoredLabel, '你的摆放');
+
+  const urgentSaved = await run(`(()=>{const saved={timers:S.timers,now:S.serverNow,at:clockReceivedAt};S.timers=[{actor:S.viewer,kind:'turn',deadline:S.serverNow+9000}];clockReceivedAt=performance.now();renderHeader();renderTurnTimer();return saved;})()`);
+  await screenshot('action-timer-urgent');
+  await run(`(()=>{S.timers=${JSON.stringify(urgentSaved.timers)};S.serverNow=${urgentSaved.now};clockReceivedAt=${urgentSaved.at};renderHeader();renderTurnTimer();})()`);
 
   // A pending mandatory event blocks accepting (resources may change), but declining
   // must remain available; otherwise the response timer could never resolve cleanly.
@@ -186,6 +212,55 @@ try {
     assert.match(layout.text, /^\d{2}:\d{2}$/);
     await screenshot(`action-timer-mobile-${width}`);
   }
+
+  // Trade dialog fixture: the same timer data must appear above the dialog card
+  // without being covered by the overlay or pushing the card outside the viewport.
+  await run(`(()=>{
+    window._timerDialogReal={offer:S.offer,lastOffer:S.lastOffer,eventPending:S.eventPending,phase:S.phase,current:S.current,timers:S.timers,now:S.serverNow,at:clockReceivedAt};
+    S.offer={from:1,fromName:S.players[1]?.name||'AI',fromColor:S.players[1]?.color||'#3f7b9b',give:{wood:1,brick:0,sheep:0,wheat:0,ore:0},want:{wood:0,brick:0,sheep:0,wheat:0,ore:1},targets:[S.viewer],rejected:[]};
+    S.lastOffer=null;S.eventPending=false;S.phase='play';S.current=1;
+    S.timers=[{actor:S.viewer,kind:'offer',deadline:S.serverNow+20000}];
+    clockReceivedAt=performance.now();
+    offerDialogDismissedKey='';offerDialogRenderKey='';hideOfferDialog();renderOfferBar();renderTurnTimer();
+  })()`);
+  for (const [width, height, mobile, name] of [[1440, 960, false, 'desktop'], [390, 844, true, 'mobile-390'], [320, 568, true, 'mobile-320'], [844, 390, true, 'landscape']]) {
+    await viewport(width, height, mobile);
+    await pause(200);
+    const overlay = await run(`(()=>{
+      const card=$('#offerDialogCard').getBoundingClientRect();
+      const timer=$('#offerDialogTimer').getBoundingClientRect();
+      return {
+        open:!$('#offerDialog').hidden,visible:!$('#offerDialogTimer').hidden,
+        label:$('#offerDialogTimer .timer-label')?.textContent,value:$('#offerDialogTimer .timer-value')?.textContent,
+        cardLeft:card.left,cardRight:card.right,cardTop:card.top,cardBottom:card.bottom,
+        timerLeft:timer.left,timerRight:timer.right,timerTop:timer.top,timerBottom:timer.bottom,
+        vw:innerWidth,vh:innerHeight,scroll:document.documentElement.scrollWidth<=innerWidth,
+        progress:Number($('#offerDialogTimer').style.getPropertyValue('--timer-progress')),
+        badgeLoaded:$('#offerDialogTimer .timer-badge')?.complete&&$('#offerDialogTimer .timer-badge')?.naturalWidth>0
+      };
+    })()`);
+    assert.equal(overlay.open, true, `trade dialog open at ${name}`);
+    assert.equal(overlay.visible, true, `dialog countdown visible at ${name}`);
+    assert.equal(overlay.label, '回应交易');
+    assert.match(overlay.value, /^00:(1\d|20)$/);
+    assert.equal(overlay.badgeLoaded, true, `hourglass badge loads at ${name}`);
+    assert.ok(overlay.timerLeft >= 0 && overlay.timerRight <= overlay.vw, `dialog countdown fits ${name} width`);
+    assert.ok(overlay.timerTop >= 0 && overlay.timerBottom <= overlay.vh, `dialog countdown fits ${name} height`);
+    assert.ok(overlay.cardLeft >= 0 && overlay.cardRight <= overlay.vw, `trade card fits ${name} width`);
+    assert.ok(overlay.cardTop >= overlay.timerBottom, `dialog countdown sits above the card at ${name}`);
+    assert.ok(overlay.cardTop - overlay.timerBottom <= 16, `dialog countdown gap stays compact at ${name}`);
+    assert.ok(overlay.cardBottom <= overlay.vh + 1, `trade card bottom stays in viewport at ${name}`);
+    assert.equal(overlay.scroll, true, `trade dialog causes no page overflow at ${name}`);
+    assert.ok(overlay.progress > 0 && overlay.progress <= 1, `dialog countdown progress is valid at ${name}`);
+    await screenshot(`action-timer-dialog-${name}`);
+  }
+  await run(`(()=>{
+    const s=window._timerDialogReal;
+    S.offer=s.offer;S.lastOffer=s.lastOffer;S.eventPending=s.eventPending;S.phase=s.phase;S.current=s.current;
+    S.timers=s.timers;S.serverNow=s.now;clockReceivedAt=s.at;
+    offerDialogDismissedKey='';offerDialogRenderKey='';hideOfferDialog();renderOfferBar();renderTurnTimer();
+  })()`);
+  await viewport(1440, 960);
 
   assert.deepEqual(errors, [], 'no browser runtime exceptions');
   console.log(JSON.stringify({ passed: true, actionSeconds: 30, first, restored, browserErrors: errors, screenshots: output }));

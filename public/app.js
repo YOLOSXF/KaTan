@@ -402,14 +402,20 @@ function actionTimerLabel(timer) {
   if (timer.kind === 'offer') return own ? '回应交易' : `${who} 回应交易`;
   return own ? '你的行动' : `${who} 的行动`;
 }
+const TIMER_BADGE_HTML = '<img class="timer-badge" src="/assets/ui/action-timer-badge.webp" alt="" draggable="false" aria-hidden="true"><span class="timer-panel"><span class="timer-label"></span><b class="timer-value"></b><span class="timer-progress" aria-hidden="true"><i></i></span></span>';
 function renderTurnTimer() {
-  const el = $('#turnTimer');
-  if (!el) return;
+  const elements = document.querySelectorAll('[data-turn-timer]');
+  if (!elements.length) return;
   const timer = actionTimerForViewer();
   if (!timer) {
-    el.hidden = true;
-    el.classList.remove('is-urgent', 'is-expired');
-    delete el.dataset.kind;
+    for (const el of elements) {
+      el.hidden = true;
+      el.classList.remove('is-urgent', 'is-expired');
+      delete el.dataset.kind;
+      el.style.removeProperty('--timer-progress');
+      el.removeAttribute('aria-label');
+      el.removeAttribute('title');
+    }
     return;
   }
   const serverNow = S.serverNow + performance.now() - clockReceivedAt;
@@ -417,22 +423,30 @@ function renderTurnTimer() {
   const seconds = Math.ceil(remaining / 1000);
   const label = actionTimerLabel(timer);
   const text = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
-  let labelEl = el.querySelector('.timer-label');
-  let valueEl = el.querySelector('.timer-value');
-  if (!labelEl || !valueEl) {
-    el.innerHTML = '<span class="timer-icon" aria-hidden="true">⏱</span><span class="timer-label"></span><b class="timer-value"></b>';
-    labelEl = el.querySelector('.timer-label');
-    valueEl = el.querySelector('.timer-value');
-  }
-  if (labelEl.textContent !== label) labelEl.textContent = label;
-  if (valueEl.textContent !== text) valueEl.textContent = text;
-  el.hidden = false;
-  el.dataset.kind = timer.kind;
-  el.classList.toggle('is-urgent', remaining > 0 && remaining <= 10000);
-  el.classList.toggle('is-expired', remaining <= 0);
+  const totalMs = Math.max(0, (S.settings?.actionSeconds || 0) * 1000);
+  const progress = totalMs > 0 ? Math.max(0, Math.min(1, remaining / totalMs)) : 0;
+  const urgent = remaining > 0 && remaining <= 10000;
+  const expired = remaining <= 0;
   const aria = remaining > 0 ? `${label}，剩余 ${seconds} 秒` : `${label}，时间已到，正在等待系统处理`;
-  if (el.getAttribute('aria-label') !== aria) el.setAttribute('aria-label', aria);
-  el.title = remaining > 0 ? '行动超时后由系统自动继续' : '时间已到，正在等待系统处理';
+  const title = remaining > 0 ? '行动超时后由系统自动继续' : '时间已到，正在等待系统处理';
+  for (const el of elements) {
+    let labelEl = el.querySelector('.timer-label');
+    let valueEl = el.querySelector('.timer-value');
+    if (!labelEl || !valueEl) {
+      el.innerHTML = TIMER_BADGE_HTML;
+      labelEl = el.querySelector('.timer-label');
+      valueEl = el.querySelector('.timer-value');
+    }
+    if (labelEl.textContent !== label) labelEl.textContent = label;
+    if (valueEl.textContent !== text) valueEl.textContent = text;
+    el.hidden = false;
+    el.dataset.kind = timer.kind;
+    el.classList.toggle('is-urgent', urgent);
+    el.classList.toggle('is-expired', expired);
+    el.style.setProperty('--timer-progress', progress.toFixed(4));
+    if (el.getAttribute('aria-label') !== aria) el.setAttribute('aria-label', aria);
+    if (el.title !== title) el.title = title;
+  }
 }
 setInterval(renderDuration, 1000);
 setInterval(renderTurnTimer, 250);
@@ -920,7 +934,7 @@ function renderHeader() {
   }
   const cur = S.players[activePlayer()];
   const ph = S.phase === 'setup' ? '摆放' : S.phase === 'over' ? '已结束' : `回合 ${S.turn}`;
-  $('#turnBanner').innerHTML = `<span class="turn-pill">${ph}</span><span><b style="color:${cur.color}">${esc(cur.name)}${cur.kind === 'bot' ? ` · ${S.players.indexOf(cur) + 1} 号` : ''}</b>${S.phase === 'over' ? '' : ' 的回合'}</span><span id="turnTimer" class="turn-timer" role="timer" aria-live="off" hidden></span>`;
+  $('#turnBanner').innerHTML = `<span class="turn-pill">${ph}</span><span><b style="color:${cur.color}">${esc(cur.name)}${cur.kind === 'bot' ? ` · ${S.players.indexOf(cur) + 1} 号` : ''}</b>${S.phase === 'over' ? '' : ' 的回合'}</span><span id="turnTimer" class="turn-timer" data-turn-timer role="timer" aria-live="off" hidden></span>`;
   $('#gameGoal').textContent = `${S.players.length} 位玩家 · 目标 ${S.settings.targetVP} 分`;
   $('#boardSubtitle').textContent = `${S.map.hexes.length} 块地形 · ${S.map.ports.length} 座港口`;
 }
