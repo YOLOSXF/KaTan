@@ -147,6 +147,23 @@ try {
   assert.equal(states.discardLabel, '你的弃牌');
   assert.equal(states.restoredLabel, '你的摆放');
 
+  // A pending mandatory event blocks accepting (resources may change), but declining
+  // must remain available; otherwise the response timer could never resolve cleanly.
+  const offerUi = await run(`(()=>{
+    const saved={offer:S.offer,lastOffer:S.lastOffer,eventPending:S.eventPending,phase:S.phase,current:S.current};
+    S.offer={from:1,fromName:S.players[1]?.name||'AI',fromColor:S.players[1]?.color||'#3f7b9b',give:{wood:1,brick:0,sheep:0,wheat:0,ore:0},want:{wood:0,brick:0,sheep:0,wheat:0,ore:1},targets:[S.viewer],rejected:[]};
+    S.lastOffer=null;S.eventPending=true;S.phase='play';S.current=1;
+    offerDialogDismissedKey='';offerDialogRenderKey='';hideOfferDialog();renderOfferBar();
+    const out={visible:!$('#offerDialog').hidden,reject:$('.tp-reject')?.getAttribute('aria-disabled'),accept:$('.tp-accept')?.getAttribute('aria-disabled'),hint:$('.tp-hint')?.textContent};
+    S.offer=saved.offer;S.lastOffer=saved.lastOffer;S.eventPending=saved.eventPending;S.phase=saved.phase;S.current=saved.current;
+    offerDialogDismissedKey='';offerDialogRenderKey='';hideOfferDialog();renderOfferBar();
+    return out;
+  })()`);
+  assert.equal(offerUi.visible, true, 'incoming offer dialog renders for a human target');
+  assert.equal(offerUi.reject, 'false', 'reject remains available while another event is pending');
+  assert.equal(offerUi.accept, 'true', 'accept stays blocked while another event is pending');
+  assert.match(offerUi.hint, /仍可拒绝/);
+
   await pause(1300);
   const second = await run("$('#turnTimer .timer-value').textContent");
   assert.ok(clockSeconds(second) < clockSeconds(first.value), `displayed countdown advances (${first.value} -> ${second})`);

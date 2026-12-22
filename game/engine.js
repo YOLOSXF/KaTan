@@ -309,8 +309,11 @@ function applyPlayerAct(g, playerId, act) {
   if (idx < 0) return '你不在本局游戏中';
   if (g.winner != null) return '游戏已结束';
   if (act.type === 'acceptOffer' || act.type === 'rejectOffer') {
+    // Declining never needs resources, so it must not be blocked by mandatory
+    // events; otherwise an expired response timer would just be retried forever.
+    if (act.type === 'rejectOffer') return rejectOffer(g, idx);
     if (g.discardQueue.length || g.needMoveRobber || g.stealFrom.length || g.phase !== 'play') return '请先完成当前事件';
-    return act.type === 'acceptOffer' ? acceptOffer(g, idx) : rejectOffer(g, idx);
+    return acceptOffer(g, idx);
   }
   if (act.type === 'cancelOffer') {
     if (g.offer && g.offer.from === idx) {
@@ -780,6 +783,7 @@ export function syncActionClocks(g, now = Date.now()) {
   const ms = seconds * 1000;
   const ac = g.actionClocks || (g.actionClocks = { setup: null, turn: null, discards: {}, offer: null });
   const human = i => Number.isInteger(i) && g.players[i]?.kind === 'human';
+  const awaitingHumanOffer = !!(g.offer && g.offer.targets.some(actor => human(actor)));
   if (g.phase === 'setup') {
     const actor = g.setupSteps[g.setupStep]?.p;
     const key = actor == null ? null : `${g.id}:setup:${g.setupStep}`;
@@ -788,7 +792,15 @@ export function syncActionClocks(g, now = Date.now()) {
   } else ac.setup = null;
   if (g.phase === 'play' && human(g.current)) {
     const key = `${g.id}:turn:${g.turn}:${g.current}`;
-    if (!ac.turn || ac.turn.key !== key) ac.turn = { key, actor: g.current, deadline: now + ms };
+    if (!ac.turn || ac.turn.key !== key) ac.turn = { key, actor: g.current, deadline: now + ms, pausedRemaining: null };
+    // Give human recipients their full response window: pause the offerer's turn
+    // clock while waiting, then resume with the remaining time once it resolves.
+    if (awaitingHumanOffer) {
+      if (ac.turn.pausedRemaining == null) ac.turn.pausedRemaining = Math.max(0, ac.turn.deadline - now);
+    } else if (ac.turn.pausedRemaining != null) {
+      ac.turn.deadline = now + ac.turn.pausedRemaining;
+      ac.turn.pausedRemaining = null;
+    }
   } else ac.turn = null;
   const discards = {};
   for (const actor of g.discardQueue) if (human(actor)) discards[actor] = ac.discards?.[actor] ?? now + ms;
@@ -806,7 +818,7 @@ function actionClockEntries(g) {
   if (!ac || !normalizeActionSeconds(g.settings?.actionSeconds)) return [];
   const entries = [];
   if (ac.setup) entries.push({ ...ac.setup, kind: 'setup' });
-  if (ac.turn) entries.push({ ...ac.turn, kind: 'turn' });
+  if (ac.turn && ac.turn.pausedRemaining == null) entries.push({ ...ac.turn, kind: 'turn' });
   for (const [actor, deadline] of Object.entries(ac.discards || {})) entries.push({ actor: +actor, kind: 'discard', deadline });
   if (ac.offer) for (const [actor, deadline] of Object.entries(ac.offer.deadlines || {})) entries.push({ actor: +actor, kind: 'offer', deadline });
   return entries.sort((a, b) => a.deadline - b.deadline

@@ -200,3 +200,57 @@ test('机器人回合、不限时与已结束对局均不产生时钟', () => {
   assert.deepEqual(actionTimers(ended), []);
   assert.deepEqual(expireActionTimers(ended, Date.now() + 1000000), []);
 });
+
+test('等待真人回应交易时暂停发起者回合时限，回应结束后恢复剩余时间', () => {
+  const g = game({ actionSeconds: 30 });
+  const now = Date.now() + 1000;
+  finishSetupAt(g, now);
+  assert.equal(timer(g, 'turn', 0).deadline, now + 30000);
+  g.players[0].res.wood = 1;
+  g.rolled = true;
+  assert.equal(playerAct(g, g.players[0].id, { type: 'offerTrade', give: { wood: 1 }, want: { ore: 1 }, targets: [1] }, now + 5000), null);
+  assert.deepEqual(actionTimers(g).map(t => t.kind), ['offer'], '人类回应期间发起者回合不再倒计时');
+  assert.equal(timer(g, 'offer', 1).deadline, now + 35000);
+  assert.equal(timer(g, 'turn', 0), undefined);
+  assert.equal(playerAct(g, g.players[1].id, { type: 'rejectOffer' }, now + 10000), null);
+  assert.equal(g.offer, null);
+  assert.equal(timer(g, 'turn', 0).deadline, now + 35000, '发起者保留行动前剩余的 25 秒');
+});
+
+test('真人交易回应超时自动拒绝后恢复发起者剩余回合时限', () => {
+  const g = game({ actionSeconds: 30 });
+  const now = Date.now() + 1000;
+  finishSetupAt(g, now);
+  g.players[0].res.wood = 1;
+  g.rolled = true;
+  assert.equal(playerAct(g, g.players[0].id, { type: 'offerTrade', give: { wood: 1 }, want: { ore: 1 }, targets: [1] }, now + 5000), null);
+  const offerDeadline = now + 35000;
+  const expired = expireActionTimers(g, offerDeadline);
+  assert.equal(expired.filter(t => t.kind === 'offer').length, 1);
+  assert.equal(g.offer, null);
+  assert.equal(g.current, 0);
+  assert.equal(timer(g, 'turn', 0).deadline, offerDeadline + 25000, '回应超时后发起者继续拥有剩余回合时间');
+});
+
+test('待处理事件期间交易回应超时仍会自动拒绝，不会重置回应时限', () => {
+  const g = game({ actionSeconds: 30, playerKinds: ['bot', 'human', 'human'], playerNames: ['A', 'B', 'C'] });
+  const now = Date.now() + 1000;
+  finishSetupAt(g, now);
+  const bot = g.players[0];
+  bot.res = { wood: 1, brick: 0, sheep: 0, wheat: 0, ore: 0 };
+  bot.dev.knight = 1;
+  g.rolled = true;
+  assert.equal(playerAct(g, bot.id, { type: 'offerTrade', give: { wood: 1 }, want: { ore: 1 }, targets: [1, 2] }, now), null);
+  assert.equal(playerAct(g, bot.id, { type: 'playKnight' }, now), null);
+  assert.equal(g.needMoveRobber, true);
+  assert.ok(g.offer);
+  const timers = actionTimers(g);
+  assert.deepEqual(timers.map(t => t.kind), ['offer', 'offer']);
+  const deadline = timers[0].deadline;
+  const expired = expireActionTimers(g, deadline);
+  assert.equal(expired.filter(t => t.kind === 'offer').length, 2, '两个真人目标均按原时限自动拒绝');
+  assert.equal(g.offer, null);
+  assert.equal(g.needMoveRobber, true, '拒绝提案不应替发起者移动强盗');
+  assert.equal(g.log.filter(l => l.text.includes('回应交易超时，系统自动拒绝')).length, 2);
+  assert.equal(actionTimers(g).some(t => t.kind === 'offer'), false, '过期回应不会被重新计时');
+});

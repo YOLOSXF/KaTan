@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createGame,playerAct,serialize,RES} from '../game/engine.js';
-import {nextBot,botNeedsAction} from '../game/bot-scheduling.js';
+import {createGame,playerAct,serialize,RES,actionTimers,syncActionClocks} from '../game/engine.js';
+import {nextBot,botNeedsAction,botOfferWithdrawDelay} from '../game/bot-scheduling.js';
 import {ruleBotAction} from '../bot.js';
 
 function waitingRoom() {
@@ -41,4 +41,17 @@ test('断线玩家进入临时托管后参与 Bot 调度，普通真人不参与
   assert.equal(nextBot(g,roster).gamePlayerId,g.players[0].id);
   const action=ruleBotAction(serialize(g,roster[0].gamePlayerId));
   assert.equal(action.type,'discard');
+});
+
+test('机器人交易撤回兜底等待晚于真人回应倒计时',()=>{
+  const g=createGame({mapSize:'small',targetVP:10,startBonus:'none',actionSeconds:60,playerNames:['Bot','Human'],playerKinds:['bot','human']});
+  g.phase='play';g.current=0;g.rolled=true;g.turn=1;g.players[0].res.wood=1;
+  const now=Date.now()+1000;
+  assert.equal(playerAct(g,g.players[0].id,{type:'offerTrade',give:{wood:1},want:{ore:1},targets:[1]},now),null);
+  const deadline=actionTimers(g).find(t=>t.kind==='offer').deadline;
+  assert.equal(deadline,now+60000);
+  assert.equal(botOfferWithdrawDelay(g,now),61000,'机器人至少等到人类回应超时后再撤回');
+  g.settings.actionSeconds=0;
+  syncActionClocks(g,now);
+  assert.equal(botOfferWithdrawDelay(g,now),30000,'未启用倒计时时保留原 30 秒兜底');
 });

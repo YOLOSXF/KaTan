@@ -1278,7 +1278,7 @@ function renderOfferDialog(o, view) {
   const receive = fromViewer ? o.want : o.give;
   const pay = fromViewer ? o.give : o.want;
   const acceptReason = view === 'incoming' ? (S.eventPending ? '请先完成弃牌、移动强盗或抢牌' : resourceShortage(o.want)) : '';
-  const rejectReason = view === 'incoming' && S.eventPending ? '请先完成当前事件' : '';
+  const rejectReason = '';
   const viewKey = [view, offerSignature(o), o.acceptedBy ?? '', (o.rejected || []).join(','), (o.targets || []).join(','), S.viewer,
     RES.map(r => me()?.res?.[r] ?? 0).join(','), S.eventPending, S.current, S.phase].join('|');
   const wasHidden = dlg.hidden;
@@ -1287,7 +1287,7 @@ function renderOfferDialog(o, view) {
     let subtitle, hint;
     if (view === 'incoming') {
       subtitle = `${o.fromName} 向你发起资源交易`;
-      hint = S.eventPending ? '请先完成当前事件，再回应这份提案' : acceptReason || '接受后将立即完成资源交换';
+      hint = S.eventPending ? '接受交易需先完成当前事件；仍可拒绝这份提案' : acceptReason || '接受后将立即完成资源交换';
     } else if (view === 'outgoing') {
       subtitle = '你向其他玩家发起资源交易';
       hint = '等待受邀玩家回应';

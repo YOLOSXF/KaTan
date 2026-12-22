@@ -10,7 +10,7 @@ import { createGame, playerAct, serialize, addLog, ACTION_SECONDS_OPTIONS, nextA
 import { ruleBotAction } from './bot.js';
 import { DEFAULT_AI_CONFIG } from './config.js';
 import { MAP_LAYOUTS } from './game/map-layouts.js';
-import { nextBot } from './game/bot-scheduling.js';
+import { nextBot, botOfferWithdrawDelay } from './game/bot-scheduling.js';
 import { DEFAULT_BOT_DIFFICULTY, getBotProfile, listBotProfiles } from './bots/profiles.js';
 import { formatBotCommentary } from './bots/narration.js';
 import { AGENT_TOOLS } from './bots/agent-tools.js';
@@ -282,12 +282,13 @@ function scheduleBots(room) {
     room.timedOffer = offer;
     if (offer && room.players.some(p => p.kind === 'bot' && p.gamePlayerId === room.game.players[offer.from]?.id)) {
       const game = room.game;
+      const waitMs = botOfferWithdrawDelay(game);
       room.offerTimer = setTimeout(() => {
         if (room.game !== game || game.offer !== offer || game.winner != null) return;
         playerAct(game, game.players[offer.from].id, { type: 'cancelOffer' });
-        addLog(game, null, '交易等待 30 秒未完成，机器人已撤回提案');
+        addLog(game, null, `交易等待 ${Math.round(waitMs / 1000)} 秒未完成，机器人已撤回提案`);
         broadcast(room);
-      }, 30000);
+      }, waitMs);
       room.offerTimer.unref();
     }
   }
