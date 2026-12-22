@@ -746,7 +746,7 @@ input[type=checkbox] {
 }
 
 .turn-timer--trade {
-  align-self:flex-end;
+  align-self:center;
   margin-bottom:10px;
 }
 
