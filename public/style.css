@@ -2548,16 +2548,24 @@ footer#actionbar {
   display:flex;
   align-items:center;
   justify-content:center;
-  border:1.5px solid var(--resource-border,#c2a56e);
+  border:2px solid #d6b16b;
   border-radius:16%;
-  background:linear-gradient(165deg,color-mix(in srgb,var(--resource-bg,#f5e7c4),white 22%),var(--resource-bg,#f5e7c4));
-  box-shadow:inset 0 2px 0 #ffffffa8,inset 0 -2px 4px #6a4a2220,0 2px 5px #3c291c33;
+  background:
+    radial-gradient(ellipse at 32% 20%,#ffffff80 0,transparent 50%),
+    linear-gradient(145deg,var(--tp-tile-a,#e8cf98) 0%,var(--tp-tile-b,#b28a4c) 100%);
+  box-shadow:inset 0 0 0 1px #fff2c78a,inset 0 0 10px #3d2a1429,0 2px 5px #3c291c52;
 }
 
+.tp-avail-item.res-wood { --tp-tile-a:#a8cb62; --tp-tile-b:#4b7826; }
+.tp-avail-item.res-brick { --tp-tile-a:#dd8058; --tp-tile-b:#9d3524; }
+.tp-avail-item.res-sheep { --tp-tile-a:#a7c96a; --tp-tile-b:#4d7a2a; }
+.tp-avail-item.res-wheat { --tp-tile-a:#f1cf56; --tp-tile-b:#b47d1e; }
+.tp-avail-item.res-ore { --tp-tile-a:#8ea6b8; --tp-tile-b:#4e6578; }
+
 .tp-avail-item .resource-icon {
-  width:72%;
-  height:72%;
-  filter:drop-shadow(0 1px 1px #3e2b1733);
+  width:82%;
+  height:82%;
+  filter:drop-shadow(0 1px 1px #2b1c0d55);
 }
 
 .tp-avail-item.is-empty .resource-icon {
