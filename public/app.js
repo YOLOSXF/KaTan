@@ -1622,9 +1622,10 @@ const PAL = {
   ore: ['#536e8b', '#7895ad', '#b1c7d4'],
   desert: ['#b49776', '#cfb28a', '#ead5b4'],
 };
+let boardLayer = null;
 const resourceImages = Object.fromEntries([...RES, 'desert'].map(r => {
   const img = new Image();
-  img.onload = () => { if (S) drawBoard(); };
+  img.onload = () => { boardLayer = null; if (S) drawBoard(); };
   img.src = r === 'desert' ? '/assets/desert.svg' : `/assets/resources/${r}.webp`;
   return [r,img];
 }));
@@ -1632,7 +1633,7 @@ const TERRAIN_DRAW_WIDTH = Math.sqrt(3) * 198, TERRAIN_DRAW_HEIGHT = 198 * 2;
 const terrainImages = Object.fromEntries([...RES, 'desert'].map(r => {
   const img = new Image();
   img.decoding = 'async';
-  img.onload = () => { if (S) drawBoard(); };
+  img.onload = () => { boardLayer = null; if (S) drawBoard(); };
   img.src = `/assets/terrain/${r}.webp`;
   return [r, img];
 }));
@@ -1642,21 +1643,30 @@ oceanImage.decoding = 'async';
 oceanImage.onload = () => { oceanLayer = null; if (S) drawBoard(); };
 oceanImage.src = '/assets/terrain/ocean.webp';
 
-// Shared island base: all terrain hexes sit on one sand body with an uneven shoreline.
+// Shared island baseplate: all tiles sit on one pale, uneven mat, while the
+// uploaded coast tiles provide the actual beaches, shallows and surf.
 const sandImage = new Image();
-let coastLayer = null;
 sandImage.decoding = 'async';
-sandImage.onload = () => { coastLayer = null; if (S) drawBoard(); };
+sandImage.onload = () => { boardLayer = null; if (S) drawBoard(); };
 sandImage.src = '/assets/terrain/sand.webp';
 
+// Reusable coast bands cut from the uploaded coastal tile set. Each band keeps
+// the original terrain upright and covers one sea-facing edge of its hex.
+const coastBandImages = Object.fromEntries([...RES, 'desert'].map(r => {
+  const img = new Image();
+  img.decoding = 'async';
+  img.onload = () => { boardLayer = null; if (S) drawBoard(); };
+  img.src = `/assets/terrain/coast/${r}.webp`;
+  return [r, img];
+}));
+
 const COAST = {
-  halo: 'rgba(106,180,184,.26)',
-  shallow: 'rgba(111,197,195,.78)',
-  foam: 'rgba(251,246,232,.96)',
-  wet: 'rgba(150,112,69,.97)',
   sand: '#f8dea9',
   seeds: { small: .8, medium: 1.9, large: 3.2, epic: 4.4, twin: 5.7 },
   corners: [-90, -30, 30, 90, 150, 210].map(d => d * Math.PI / 180),
+  // Neighbor directions in axial order and the matching hex edge (0 = upper-right,
+  // 2 = lower-right, the orientation of the uploaded coast band).
+  neighborEdges: [[[1,0],1],[[1,-1],0],[[0,-1],5],[[-1,0],4],[[-1,1],3],[[0,1],2]],
 };
 (() => {
   const p = COAST.corners.map(a => [Math.cos(a), Math.sin(a)]);
@@ -1725,99 +1735,39 @@ function coastBase(hex, s, seed) {
   return Math.max((.252 + .072 * wobble) * s, 3);
 }
 
-function coastEdgeHash(a, b, seed, salt = 0) {
-  const v = Math.sin(a.x * 1.37 + a.y * .91 + b.x * 2.11 + b.y * 1.73 + seed * (4.3 + salt * 2.7) + salt * 8.1) * 43758.5453;
-  return v - Math.floor(v);
-}
-
-// A few quiet stone/shell-like marks on the outer sand band, away from ports
-// and clickable intersections. Hidden while the map is very small.
-function drawCoastPebbles(g, s, seed, padX, padY) {
-  if (s < 34) return;
-  const rid = (x, y) => `${Math.round(x * 1000)},${Math.round(y * 1000)}`;
-  const portEnds = new Set();
-  for (const port of S.map.ports || []) {
-    const a = geom?.vs?.[port.a], b = geom?.vs?.[port.b];
-    if (a) portEnds.add(rid(a.x, a.y));
-    if (b) portEnds.add(rid(b.x, b.y));
-  }
-  const edges = new Map();
-  for (const h of S.map.hexes) {
-    const cs = [];
-    for (let i = 0; i < 6; i++) {
-      const a = Math.PI / 180 * (60 * i - 30);
-      cs.push({ x: h.x + Math.cos(a), y: h.y + Math.sin(a) });
-    }
-    for (let i = 0; i < 6; i++) {
-      const a = cs[i], b = cs[(i + 1) % 6];
-      const k = [rid(a.x, a.y), rid(b.x, b.y)].sort().join('|');
-      const edge = edges.get(k);
-      if (edge) edge.count++;
-      else edges.set(k, { a, b, h, count: 1 });
-    }
-  }
-  let drawn = 0;
-  for (const e of edges.values()) {
-    if (e.count !== 1 || portEnds.has(rid(e.a.x, e.a.y)) || portEnds.has(rid(e.b.x, e.b.y))) continue;
-    if (coastEdgeHash(e.a, e.b, seed) > .50) continue;
-    if (++drawn > 24) break;
-    let nx = (e.a.x + e.b.x) / 2 - e.h.x, ny = (e.a.y + e.b.y) / 2 - e.h.y;
-    const nl = Math.hypot(nx, ny) || 1; nx /= nl; ny /= nl;
-    const tx = e.b.x - e.a.x, ty = e.b.y - e.a.y, tl = Math.hypot(tx, ty) || 1;
-    const r1 = coastEdgeHash(e.a, e.b, seed, .27), r2 = coastEdgeHash(e.a, e.b, seed, .61);
-    const [mx, my] = W2S((e.a.x + e.b.x) / 2, (e.a.y + e.b.y) / 2);
-    const x = mx + padX + nx * (.19 + r2 * .035) * s + tx / tl * (r1 - .5) * .24 * s;
-    const y = my + padY + ny * (.19 + r2 * .035) * s + ty / tl * (r1 - .5) * .24 * s;
-    const r = (.034 + r1 * .018) * s;
-    g.save();
-    g.translate(x, y); g.rotate(Math.atan2(ty, tx) * .2 + (r2 - .5) * .8);
-    g.fillStyle = 'rgba(82,57,31,.20)';
-    g.beginPath(); g.ellipse(r * .35, r * .75, r * 2.1, r * .72, 0, 0, Math.PI * 2); g.fill();
-    g.fillStyle = 'rgba(174,147,105,.92)';
-    g.beginPath(); g.ellipse(0, 0, r * 1.8, r, 0, 0, Math.PI * 2); g.fill();
-    g.fillStyle = 'rgba(239,217,172,.78)';
-    g.beginPath(); g.ellipse(-r * .42, -r * .32, r * .68, r * .24, 0, 0, Math.PI * 2); g.fill();
-    if (r1 > .56) {
-      g.fillStyle = 'rgba(173,145,104,.78)';
-      g.beginPath(); g.ellipse(r * 2.3, r * .55, r * .92, r * .55, 0, 0, Math.PI * 2); g.fill();
-    }
-    g.restore();
-  }
-}
-
-function getCoastLayer(w, hgt, dpr) {
-  const sandReady = !!(sandImage.complete && sandImage.naturalWidth);
-  const key = [S.id || '', S.map.hexes.length, view.scale, w, hgt, dpr, sandReady].join('|');
+// The island mat, terrain art and coast bands are composed into one view-sized
+// layer. Per-frame drawing is then just the ocean plus this layer; numbers,
+// highlights, ports and pieces are drawn above it as before.
+function getBoardLayer(w, hgt, dpr) {
+  const key = [S.id || '', S.map.hexes.length, S.map.robber, view.scale, w, hgt, dpr].join('|');
   const padX = Math.ceil(w * .22), padY = Math.ceil(hgt * .22);
-  if (coastLayer && coastLayer.key === key && coastLayer.padX === padX && coastLayer.padY === padY
-    && Math.abs(view.ox - coastLayer.ox) <= padX && Math.abs(view.oy - coastLayer.oy) <= padY) return coastLayer.canvas;
+  if (boardLayer && boardLayer.key === key && boardLayer.padX === padX && boardLayer.padY === padY
+    && Math.abs(view.ox - boardLayer.ox) <= padX && Math.abs(view.oy - boardLayer.oy) <= padY) return boardLayer.canvas;
   const cw = w + padX * 2, ch = hgt + padY * 2;
   const layer = document.createElement('canvas');
   layer.width = Math.max(1, Math.round(cw * dpr));
   layer.height = Math.max(1, Math.round(ch * dpr));
   const g = layer.getContext('2d');
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
-  const s = view.scale;
+  const s = view.scale, k = s / 202;
   const seed = COAST.seeds[S.settings?.mapSize] ?? (S.map.hexes.length * .173);
-  const tiles = S.map.hexes.map(h => {
+  const sandReady = !!(sandImage.complete && sandImage.naturalWidth);
+
+  // Pale, slightly irregular board mat under every tile.
+  const mats = S.map.hexes.map(h => {
     const [sx, sy] = W2S(h.x, h.y);
-    const cx = sx + padX, cy = sy + padY;
     const land = coastBase(h, s, seed);
-    const wet = land + Math.max(.032 * s, .6);
-    const foam = wet + Math.max(.062 * s, 1);
-    const shallow = foam + Math.max(.10 * s, 1.4);
-    const halo = shallow + Math.max(.145 * s, 2);
-    return { cx, cy, land, wet, foam, shallow, halo };
+    return { cx: sx + padX, cy: sy + padY, land, rim: land + 1.5 };
   });
   const unionPath = band => {
     const p = new Path2D();
-    for (const t of tiles) roundedHexSubpath(p, t.cx, t.cy, s, t[band]);
+    for (const t of mats) roundedHexSubpath(p, t.cx, t.cy, s, t[band]);
     return p;
   };
-  g.fillStyle = COAST.halo; g.fill(unionPath('halo'));
-  g.fillStyle = COAST.shallow; g.fill(unionPath('shallow'));
-  g.fillStyle = COAST.foam; g.fill(unionPath('foam'));
-  g.fillStyle = COAST.wet; g.fill(unionPath('wet'));
+  g.save();
+  g.shadowColor = 'rgba(8,42,50,.28)'; g.shadowBlur = 8; g.shadowOffsetY = 2;
+  g.fillStyle = 'rgba(128,98,58,.88)'; g.fill(unionPath('rim'));
+  g.restore();
   const landPath = unionPath('land');
   g.fillStyle = COAST.sand;
   if (sandReady) {
@@ -1831,8 +1781,49 @@ function getCoastLayer(w, hgt, dpr) {
     }
   }
   g.fill(landPath);
-  drawCoastPebbles(g, s, seed, padX, padY);
-  coastLayer = { key, canvas: layer, ox: view.ox, oy: view.oy, padX, padY, cw, ch, dpr };
+
+  // Terrain art, then the uploaded coast band for every sea-facing side.
+  const occupied = new Set(S.map.hexes.map(h => `${h.q},${h.r}`));
+  for (const h of S.map.hexes) {
+    const [sx, sy] = W2S(h.x, h.y);
+    const cx = sx + padX, cy = sy + padY;
+    const blocked = h.id === S.map.robber;
+    const pal = PAL[h.resource] || PAL.desert;
+    const terrain = terrainImages[h.resource] || terrainImages.desert;
+    g.save();
+    g.translate(cx, cy); g.scale(k, k);
+    if (terrain?.complete && terrain.naturalWidth) {
+      g.save();
+      g.shadowColor = 'rgba(72,49,23,.22)'; g.shadowBlur = 9; g.shadowOffsetY = 3;
+      g.globalAlpha = blocked ? .68 : 1;
+      g.drawImage(terrain, -TERRAIN_DRAW_WIDTH / 2, -TERRAIN_DRAW_HEIGHT / 2, TERRAIN_DRAW_WIDTH, TERRAIN_DRAW_HEIGHT);
+      g.restore();
+    } else {
+      g.shadowColor = 'rgba(72,49,23,.18)'; g.shadowBlur = 10; g.shadowOffsetY = 3;
+      g.fillStyle = '#f6f2df'; g.fill(hexP(198));
+      g.shadowBlur = 0; g.shadowOffsetY = 0;
+      g.fillStyle = pal[0]; g.fill(hexP(187));
+      const grad = g.createLinearGradient(-100, -160, 140, 140);
+      grad.addColorStop(0, pal[2]); grad.addColorStop(1, pal[1]); g.fillStyle = grad; g.fill(hexP(181));
+      g.strokeStyle = '#ffffff45'; g.lineWidth = 2; g.stroke(hexP(176));
+      const img = resourceImages[h.resource];
+      const iw = h.resource === 'desert' ? 160 : 140, ih = h.resource === 'desert' ? 134 : 140;
+      if (img?.complete && img.naturalWidth) { g.globalAlpha = blocked ? .62 : 1; g.drawImage(img, -iw / 2, -149, iw, ih); g.globalAlpha = 1; }
+    }
+    const band = coastBandImages[h.resource] || coastBandImages.desert;
+    if (band?.complete && band.naturalWidth) {
+      for (const [dir, edge] of COAST.neighborEdges) {
+        if (occupied.has(`${h.q + dir[0]},${h.r + dir[1]}`)) continue;
+        g.save();
+        g.globalAlpha = blocked ? .68 : 1;
+        g.rotate((edge - 2) * Math.PI / 3);
+        g.drawImage(band, -TERRAIN_DRAW_WIDTH / 2, -TERRAIN_DRAW_HEIGHT / 2, TERRAIN_DRAW_WIDTH, TERRAIN_DRAW_HEIGHT);
+        g.restore();
+      }
+    }
+    g.restore();
+  }
+  boardLayer = { key, canvas: layer, ox: view.ox, oy: view.oy, padX, padY, cw, ch, dpr };
   return layer;
 }
 
@@ -1946,8 +1937,8 @@ function drawBoard() {
   if (needResizeFit) { fitBoard(); needResizeFit = false; }
   else preserveBoardViewOnResize();
   ctx.drawImage(getOceanLayer(w, hgt, dpr), 0, 0, w, hgt);
-  getCoastLayer(w, hgt, Math.min(dpr, 1.5));
-  ctx.drawImage(coastLayer.canvas, -coastLayer.padX + view.ox - coastLayer.ox, -coastLayer.padY + view.oy - coastLayer.oy, coastLayer.cw, coastLayer.ch);
+  getBoardLayer(w, hgt, Math.min(dpr, 1.5));
+  ctx.drawImage(boardLayer.canvas, -boardLayer.padX + view.ox - boardLayer.ox, -boardLayer.padY + view.oy - boardLayer.oy, boardLayer.cw, boardLayer.ch);
   const s = view.scale, k = s / 202, T = targets();
   const pulse = matchMedia('(prefers-reduced-motion: reduce)').matches ? .7 : .65 + .35 * Math.sin(Date.now()/380);
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -1955,26 +1946,6 @@ function drawBoard() {
     const [cx, cy] = W2S(h.x, h.y);
     ctx.save(); ctx.translate(cx, cy); ctx.scale(k, k);
     const blocked = h.id === S.map.robber;
-    const pal = PAL[h.resource] || PAL.desert;
-    const terrain = terrainImages[h.resource] || terrainImages.desert;
-    if (terrain?.complete && terrain.naturalWidth) {
-      ctx.save();
-      ctx.shadowColor = 'rgba(72,49,23,.22)'; ctx.shadowBlur = 9; ctx.shadowOffsetY = 3;
-      ctx.globalAlpha = blocked ? .68 : 1;
-      ctx.drawImage(terrain, -TERRAIN_DRAW_WIDTH / 2, -TERRAIN_DRAW_HEIGHT / 2, TERRAIN_DRAW_WIDTH, TERRAIN_DRAW_HEIGHT);
-      ctx.restore();
-    } else {
-      ctx.shadowColor = 'rgba(72,49,23,.18)'; ctx.shadowBlur = 10; ctx.shadowOffsetY = 3;
-      ctx.fillStyle = '#f6f2df'; ctx.fill(hexP(198));
-      ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
-      ctx.fillStyle = pal[0]; ctx.fill(hexP(187));
-      const g = ctx.createLinearGradient(-100,-160,140,140);
-      g.addColorStop(0,pal[2]); g.addColorStop(1,pal[1]); ctx.fillStyle=g;ctx.fill(hexP(181));
-      ctx.strokeStyle = '#ffffff45'; ctx.lineWidth=2; ctx.stroke(hexP(176));
-      const img=resourceImages[h.resource];
-      const iw = h.resource === 'desert' ? 160 : 140, ih = h.resource === 'desert' ? 134 : 140;
-      if (img?.complete && img.naturalWidth) { ctx.globalAlpha=blocked?.62:1;ctx.drawImage(img,-iw/2,-149,iw,ih);ctx.globalAlpha=1; }
-    }
     if (S.dice && S.rolled && h.number === S.dice.a + S.dice.b && !blocked) {
       ctx.save();
       ctx.fillStyle = 'rgba(255,227,126,.12)'; ctx.fill(hexP(186));

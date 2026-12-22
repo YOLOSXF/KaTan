@@ -45,6 +45,8 @@ try{
   assert.equal(await run("fetch('/assets/terrain/ocean.webp').then(r=>r.headers.get('content-type'))"),'image/webp','ocean art is served with image/webp');
   await until("typeof sandImage!=='undefined'&&sandImage.complete&&sandImage.naturalWidth===512&&sandImage.naturalHeight===512");
   assert.equal(await run("fetch('/assets/terrain/sand.webp').then(r=>r.headers.get('content-type'))"),'image/webp','sand art is served with image/webp');
+  await until("typeof coastBandImages!=='undefined'&&Object.values(coastBandImages).every(i=>i.complete&&i.naturalWidth===444&&i.naturalHeight===512)");
+  assert.equal(await run("fetch('/assets/terrain/coast/wood.webp').then(r=>r.headers.get('content-type'))"),'image/webp','coast band art is served with image/webp');
   await until("Object.entries(resourceImages).filter(([r])=>r!=='desert').every(([,i])=>i.complete&&i.naturalWidth===256&&i.naturalHeight===256)");
   assert.equal(await run("fetch('/assets/resources/wood.webp').then(r=>r.headers.get('content-type'))"),'image/webp','resource art is served with image/webp');
   await until("[...document.querySelectorAll('.art-hex img')].every(i=>i.complete&&i.naturalWidth===256&&i.src.includes('/assets/resources/'))");
@@ -93,9 +95,10 @@ try{
   await run("$('#startBtn').click()");
   await until("typeof S !== 'undefined' && S?.phase==='setup'");
   assert.equal(await run("oceanLayer?.ready===true"),true,'ocean background is painted from the watercolor layer');
-  await until("typeof coastLayer!=='undefined'&&coastLayer?.canvas?.width>0");
-  assert.equal(await run("(()=>{const l=coastLayer.canvas,p=l.getContext('2d').getImageData(Math.round(l.width/2),Math.round(l.height/2),1,1).data;return p[3]>240})()"),true,'coast layer paints shared land under the tiles');
-  assert.equal(await run("(()=>{const old=coastLayer,x=view.ox;view.ox=old.ox+old.padX*.5;drawBoard();const same=coastLayer===old;view.ox=x;drawBoard();return same})()"),true,'coast layer reuses its pan buffer while the view stays inside it');
+  await until("typeof boardLayer!=='undefined'&&boardLayer?.canvas?.width>0");
+  assert.equal(await run("(()=>{const l=boardLayer.canvas,p=l.getContext('2d').getImageData(Math.round(l.width/2),Math.round(l.height/2),1,1).data;return p[3]>240})()"),true,'board layer composes the shared baseplate and terrain');
+  assert.equal(await run("(()=>{drawBoard();const l=boardLayer.canvas;drawBoard();return boardLayer.canvas===l})()"),true,'board layer is reused while the view is stable');
+  assert.equal(await run("(()=>{const old=boardLayer,x=view.ox;view.ox=old.ox+old.padX*.5;drawBoard();const same=boardLayer===old;view.ox=x;drawBoard();return same})()"),true,'board layer reuses its pan buffer while the view stays inside it');
   await until("[...document.querySelectorAll('.resource-icon')].every(i=>i.complete&&i.naturalWidth===256&&i.src.includes('/assets/resources/'))");
   assert.ok(await run("document.querySelectorAll('.resource-icon').length>=10"),'hand, bank and trade use watercolor resource icons');
   assert.equal(await run("Number($('#playerCards').firstElementChild.dataset.playerIndex)"),await run('activePlayer()'),'setup actor is pinned first');
@@ -434,7 +437,7 @@ try{
     await run(`S=${JSON.stringify(state)};pickMode=null;pendingBuild=null;render()`);
     for(const [width,height,name] of [[1440,960,'desktop'],[390,844,'mobile'],[320,568,'mobile-320']]) {
       await viewport(width,height,width<600);await run('fitBoard();drawBoard()');
-      assert.equal(await run(`(()=>{const l=coastLayer?.canvas;if(!l||!l.width)return false;const g=l.getContext('2d'),padX=coastLayer.padX,padY=coastLayer.padY,kx=l.width/coastLayer.cw,ky=l.height/coastLayer.ch;return S.map.hexes.every(h=>{const [x,y]=W2S(h.x,h.y);return g.getImageData(Math.round((x+padX)*kx),Math.round((y+padY)*ky),1,1).data[3]===255})})()`),true,`${mapSize} shared island base covers every tile center in ${name}`);
+      assert.equal(await run(`(()=>{const l=boardLayer?.canvas;if(!l||!l.width)return false;const g=l.getContext('2d'),padX=boardLayer.padX,padY=boardLayer.padY,kx=l.width/boardLayer.cw,ky=l.height/boardLayer.ch;return S.map.hexes.every(h=>{const [x,y]=W2S(h.x,h.y);return g.getImageData(Math.round((x+padX)*kx),Math.round((y+padY)*ky),1,1).data[3]===255})})()`),true,`${mapSize} board layer covers every tile center in ${name}`);
       assert.equal(await run('S.map.ports.every(p=>{const [x,y]=W2S(...portPosition(p)),r=view.scale*.3;return x-r>=0&&x+r<=cv.clientWidth&&y-r>=0&&y+r<=cv.clientHeight})'),true,`${mapSize} ports stay in ${name} viewport`);
       if(name==='desktop')terrainDrawMs[mapSize]=await run(`(()=>{const t=performance.now();for(let i=0;i<12;i++)drawBoard();return +((performance.now()-t)/12).toFixed(2)})()`);
       await screenshot(`map-${mapSize}-${name}`);
@@ -626,7 +629,7 @@ try{
   await until("typeof S!=='undefined'&&S?.viewer===0");
   assert.equal(await run('myToken'),originalToken,'normal room link resumes the player seat');
   assert.deepEqual(errors,[],'browser runtime errors');
-  console.log(JSON.stringify({passed:true,canvasClicks,players:3,touchChecks:['setup-confirm','pinch-with-pan','single-finger-pan','tap-after-pinch','discard-cards','trade-stepper'],viewports:['1440×960','390×844','320×844','320×568','768×844','844×390'],featureChecks:['trade-inventory','unavailable-reasons','sidebar-eight-players','turn-card-sort-motion','dock-hover','ai-only-room','mixed-room-eight','per-seat-difficulty','role-switch-reload','lobby-watch','spectator-token-isolation','spectator-host-reload','dice-roll-center-return','dice-roll-dedup','dice-roll-cancel','dice-roll-reduced-motion','watercolor-terrain-art','watercolor-ocean-background','shared-island-coast','watercolor-resource-icons','watercolor-dev-cards','dev-card-hover-longpress','resource-gain-animation'],terrainDrawMs,screenshots:output,browserErrors:errors},null,2));
+  console.log(JSON.stringify({passed:true,canvasClicks,players:3,touchChecks:['setup-confirm','pinch-with-pan','single-finger-pan','tap-after-pinch','discard-cards','trade-stepper'],viewports:['1440×960','390×844','320×844','320×568','768×844','844×390'],featureChecks:['trade-inventory','unavailable-reasons','sidebar-eight-players','turn-card-sort-motion','dock-hover','ai-only-room','mixed-room-eight','per-seat-difficulty','role-switch-reload','lobby-watch','spectator-token-isolation','spectator-host-reload','dice-roll-center-return','dice-roll-dedup','dice-roll-cancel','dice-roll-reduced-motion','watercolor-terrain-art','watercolor-ocean-background','shared-island-coast','coast-tile-bands','watercolor-resource-icons','watercolor-dev-cards','dev-card-hover-longpress','resource-gain-animation'],terrainDrawMs,screenshots:output,browserErrors:errors},null,2));
 } finally {
   socket?.terminate();chrome.kill();server.kill();
   await pause(200);try{fs.rmSync(profile,{recursive:true,force:true});}catch{}
