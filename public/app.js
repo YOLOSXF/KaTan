@@ -1295,24 +1295,19 @@ function renderOfferDialog(o, view) {
   const wasHidden = dlg.hidden;
   if (viewKey !== offerDialogRenderKey) {
     const title = view === 'incoming' ? '收到交易提案' : view === 'outgoing' ? '等待交易回复' : view === 'accepted' ? '交易已成交' : '交易未达成';
-    let subtitle, hint;
+    let subtitle;
     if (view === 'incoming') {
       subtitle = `${o.fromName} 向你发起资源交易`;
-      hint = S.eventPending ? '接受交易需先完成当前事件；仍可拒绝这份提案' : acceptReason || '接受后将立即完成资源交换';
     } else if (view === 'outgoing') {
       subtitle = '你向其他玩家发起资源交易';
-      hint = '等待受邀玩家回应';
     } else if (view === 'accepted') {
       const acceptor = S.players[o.acceptedBy];
       subtitle = o.acceptedBy === S.viewer ? `你接受了 ${o.fromName} 的交易` : `${acceptor?.name || '对方'} 接受了交易`;
-      hint = '交易已完成，资源已更新';
     } else {
       subtitle = '所有受邀玩家均已拒绝';
-      hint = '交易未达成，未交换任何资源';
     }
     const leftRows = RES.filter(r => (receive?.[r] || 0) > 0).length;
     const rightRows = RES.filter(r => (pay?.[r] || 0) > 0).length;
-    const hintLong = [...hint].length > 24;
     const art = view === 'incoming' ? '/assets/ui/trade-proposal-incoming.webp' : '/assets/ui/trade-proposal.webp';
     const actions = view === 'incoming'
       ? `<button type="button" class="tp-action tp-reject" aria-label="拒绝交易" ${unavailable(rejectReason)} onclick="act({type:'rejectOffer'})"></button>
@@ -1331,7 +1326,6 @@ function renderOfferDialog(o, view) {
         <div class="tp-res tp-res-left" data-rows="${leftRows}">${offerRowsHTML(receive)}</div>
         <div class="tp-res tp-res-right" data-rows="${rightRows}">${offerRowsHTML(pay)}</div>
         <div class="tp-avail" role="group" aria-label="当前玩家可用资源">${offerAvailableHTML(me())}</div>
-        <div class="tp-hint${acceptReason ? ' is-warn' : ''}${hintLong ? ' is-long' : ''}"><span>${esc(hint)}</span></div>
         ${actions}
       </div>${offerResponseHTML(o, view)}`;
     offerDialogRenderKey = viewKey;

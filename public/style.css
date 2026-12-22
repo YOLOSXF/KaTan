@@ -2412,8 +2412,7 @@ footer#actionbar {
 .tp-title,
 .tp-subtitle,
 .tp-res,
-.tp-result,
-.tp-hint {
+.tp-result {
   position:absolute;
   pointer-events:none;
 }
@@ -2597,37 +2596,6 @@ footer#actionbar {
   background:linear-gradient(180deg,#f3ead4,#e1d1b0);
   opacity:.8;
 }
-
-.tp-hint {
-  left:8%;
-  right:8%;
-  top:78.6%;
-  height:5.1%;
-  display:flex;
-  align-items:center;
-  justify-content:center;
-  color:#593b20;
-  font:700 clamp(11px,1.9cqw,17px)/1.15 var(--serif,Georgia,serif);
-  letter-spacing:.02em;
-  text-align:center;
-  text-shadow:0 1px 0 #fff7e5aa;
-  white-space:nowrap;
-  overflow:hidden;
-}
-
-.tp-hint.is-long {
-  font-size:clamp(8px,1.55cqw,14px);
-}
-
-.tp-hint::before,
-.tp-hint::after {
-  content:"◆";
-  margin:0 clamp(4px,1cqw,12px);
-  font-size:.6em;
-  opacity:.62;
-}
-
-.tp-hint.is-warn { color:#9b3e2f; font-weight:800; }
 
 .tp-action {
   position:absolute;
