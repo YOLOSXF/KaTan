@@ -1249,15 +1249,13 @@ function offerRowsHTML(bundle) {
   const rows = RES.filter(r => (bundle?.[r] || 0) > 0);
   return rows.map(r => `<span class="tp-res-row">${resourceIcon(r)}<span class="tp-res-name">${CN[r]}</span><span class="tp-res-count">×${bundle[r]}</span></span>`).join('');
 }
-function offerNetHTML(receive, pay) {
-  const gain = [], loss = [];
-  for (const r of RES) {
-    const delta = (receive?.[r] || 0) - (pay?.[r] || 0);
-    if (!delta) continue;
-    (delta > 0 ? gain : loss).push(`<span class="${delta > 0 ? 'tp-gain' : 'tp-loss'}">${CN[r]} ${delta > 0 ? '+' : '−'}${Math.abs(delta)}</span>`);
-  }
-  const sep = gain.length && loss.length ? '<i class="tp-sep" aria-hidden="true"></i>' : '';
-  return gain.join('') + sep + loss.join('') || '<span>—</span>';
+const OFFER_RESOURCE_LEFT = [30.52, 41.44, 52.35, 63.26, 74.31];
+function offerAvailableHTML(player) {
+  const res = player?.res || {};
+  return RES.map((r, i) => {
+    const count = res[r] || 0;
+    return `<span class="tp-avail-count${count === 0 ? ' is-empty' : ''}" style="left:${OFFER_RESOURCE_LEFT[i]}%" title="${CN[r]}：${count} 张" aria-label="${CN[r]} ${count} 张">${count}</span>`;
+  }).join('');
 }
 function offerResponseHTML(o, view) {
   if (view === 'incoming') return '';
@@ -1315,7 +1313,6 @@ function renderOfferDialog(o, view) {
     }
     const leftRows = RES.filter(r => (receive?.[r] || 0) > 0).length;
     const rightRows = RES.filter(r => (pay?.[r] || 0) > 0).length;
-    const netCount = RES.filter(r => (receive?.[r] || 0) !== (pay?.[r] || 0)).length;
     const art = view === 'incoming' ? '/assets/ui/trade-proposal-incoming.webp' : '/assets/ui/trade-proposal.webp';
     const actions = view === 'incoming'
       ? `<button type="button" class="tp-action tp-reject" aria-label="拒绝交易" ${unavailable(rejectReason)} onclick="act({type:'rejectOffer'})"></button>
@@ -1333,7 +1330,7 @@ function renderOfferDialog(o, view) {
         <div class="tp-subtitle"><span>${esc(subtitle)}</span></div>
         <div class="tp-res tp-res-left" data-rows="${leftRows}">${offerRowsHTML(receive)}</div>
         <div class="tp-res tp-res-right" data-rows="${rightRows}">${offerRowsHTML(pay)}</div>
-        <div class="tp-result" data-count="${netCount}">${offerNetHTML(receive, pay)}</div>
+        <div class="tp-avail" role="group" aria-label="当前玩家可用资源">${offerAvailableHTML(me())}</div>
         <div class="tp-hint${acceptReason ? ' is-warn' : ''}"><span>${esc(hint)}</span></div>
         ${actions}
       </div>${offerResponseHTML(o, view)}`;
