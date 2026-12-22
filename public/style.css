@@ -2599,26 +2599,32 @@ footer#actionbar {
 }
 
 .tp-hint {
-  left:26%;
-  right:26%;
-  top:79.4%;
-  height:4.3%;
+  left:8%;
+  right:8%;
+  top:78.6%;
+  height:5.1%;
   display:flex;
   align-items:center;
   justify-content:center;
-  color:#6b4a2b;
-  font:600 clamp(9px,1.1cqw,11px)/1.2 var(--serif,Georgia,serif);
+  color:#593b20;
+  font:700 clamp(11px,1.9cqw,17px)/1.15 var(--serif,Georgia,serif);
+  letter-spacing:.02em;
   text-align:center;
+  text-shadow:0 1px 0 #fff7e5aa;
   white-space:nowrap;
   overflow:hidden;
+}
+
+.tp-hint.is-long {
+  font-size:clamp(8px,1.55cqw,14px);
 }
 
 .tp-hint::before,
 .tp-hint::after {
   content:"◆";
-  margin:0 clamp(3px,.8cqw,10px);
-  font-size:.62em;
-  opacity:.65;
+  margin:0 clamp(4px,1cqw,12px);
+  font-size:.6em;
+  opacity:.62;
 }
 
 .tp-hint.is-warn { color:#9b3e2f; font-weight:800; }

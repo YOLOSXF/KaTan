@@ -1312,6 +1312,7 @@ function renderOfferDialog(o, view) {
     }
     const leftRows = RES.filter(r => (receive?.[r] || 0) > 0).length;
     const rightRows = RES.filter(r => (pay?.[r] || 0) > 0).length;
+    const hintLong = [...hint].length > 24;
     const art = view === 'incoming' ? '/assets/ui/trade-proposal-incoming.webp' : '/assets/ui/trade-proposal.webp';
     const actions = view === 'incoming'
       ? `<button type="button" class="tp-action tp-reject" aria-label="拒绝交易" ${unavailable(rejectReason)} onclick="act({type:'rejectOffer'})"></button>
@@ -1330,7 +1331,7 @@ function renderOfferDialog(o, view) {
         <div class="tp-res tp-res-left" data-rows="${leftRows}">${offerRowsHTML(receive)}</div>
         <div class="tp-res tp-res-right" data-rows="${rightRows}">${offerRowsHTML(pay)}</div>
         <div class="tp-avail" role="group" aria-label="当前玩家可用资源">${offerAvailableHTML(me())}</div>
-        <div class="tp-hint${acceptReason ? ' is-warn' : ''}"><span>${esc(hint)}</span></div>
+        <div class="tp-hint${acceptReason ? ' is-warn' : ''}${hintLong ? ' is-long' : ''}"><span>${esc(hint)}</span></div>
         ${actions}
       </div>${offerResponseHTML(o, view)}`;
     offerDialogRenderKey = viewKey;
