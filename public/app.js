@@ -1249,12 +1249,11 @@ function offerRowsHTML(bundle) {
   const rows = RES.filter(r => (bundle?.[r] || 0) > 0);
   return rows.map(r => `<span class="tp-res-row">${resourceIcon(r)}<span class="tp-res-name">${CN[r]}</span><span class="tp-res-count">×${bundle[r]}</span></span>`).join('');
 }
-const OFFER_RESOURCE_LEFT = [30.52, 41.44, 52.35, 63.26, 74.31];
 function offerAvailableHTML(player) {
   const res = player?.res || {};
-  return RES.map((r, i) => {
+  return RES.map(r => {
     const count = res[r] || 0;
-    return `<span class="tp-avail-count${count === 0 ? ' is-empty' : ''}" style="left:${OFFER_RESOURCE_LEFT[i]}%" title="${CN[r]}：${count} 张" aria-label="${CN[r]} ${count} 张">${count}</span>`;
+    return `<span class="tp-avail-item res-${r}${count === 0 ? ' is-empty' : ''}" title="${CN[r]}：${count} 张" aria-label="${CN[r]} ${count} 张">${resourceIcon(r)}<span class="tp-avail-count">${count}</span></span>`;
   }).join('');
 }
 function offerResponseHTML(o, view) {
