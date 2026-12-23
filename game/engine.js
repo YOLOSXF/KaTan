@@ -784,6 +784,11 @@ export function syncActionClocks(g, now = Date.now()) {
   const ac = g.actionClocks || (g.actionClocks = { setup: null, turn: null, discards: {}, offer: null });
   const human = i => Number.isInteger(i) && g.players[i]?.kind === 'human';
   const awaitingHumanOffer = !!(g.offer && g.offer.targets.some(actor => human(actor)));
+  // Other players' mandatory discards happen on their own clocks. The current
+  // player is blocked until they finish, so that wait must not consume the
+  // current player's remaining turn time.
+  const awaitingOtherHumanDiscard = g.discardQueue.some(actor => actor !== g.current && human(actor));
+  const turnPaused = awaitingHumanOffer || awaitingOtherHumanDiscard;
   if (g.phase === 'setup') {
     const actor = g.setupSteps[g.setupStep]?.p;
     const key = actor == null ? null : `${g.id}:setup:${g.setupStep}`;
@@ -793,9 +798,9 @@ export function syncActionClocks(g, now = Date.now()) {
   if (g.phase === 'play' && human(g.current)) {
     const key = `${g.id}:turn:${g.turn}:${g.current}`;
     if (!ac.turn || ac.turn.key !== key) ac.turn = { key, actor: g.current, deadline: now + ms, pausedRemaining: null };
-    // Give human recipients their full response window: pause the offerer's turn
-    // clock while waiting, then resume with the remaining time once it resolves.
-    if (awaitingHumanOffer) {
+    // Pause while human recipients respond to an offer or other humans discard,
+    // then resume with the remaining time once every wait has resolved.
+    if (turnPaused) {
       if (ac.turn.pausedRemaining == null) ac.turn.pausedRemaining = Math.max(0, ac.turn.deadline - now);
     } else if (ac.turn.pausedRemaining != null) {
       ac.turn.deadline = now + ac.turn.pausedRemaining;
