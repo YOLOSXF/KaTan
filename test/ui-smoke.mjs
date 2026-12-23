@@ -32,7 +32,9 @@ try{
   const call=(method,params={})=>new Promise((resolve,reject)=>{const id=++seq;callbacks.set(id,{resolve,reject});socket.send(JSON.stringify({id,method,params}));});
   const run=async expression=>{const r=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw new Error(r.exceptionDetails.exception?.description||r.exceptionDetails.text);return r.result?.value;};
   const until=async(expression,ms=10000)=>{for(let i=0;i<ms/60;i++){try{const v=await run(expression);if(v)return v;}catch{}await pause(60);}throw new Error('Timed out: '+expression);};
-  const screenshot=async name=>{await pause(140);const r=await call('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});fs.writeFileSync(path.join(output,name+'.png'),Buffer.from(r.data,'base64'));};
+  // optimizeForSpeed keeps artifact PNGs quick to produce on slow/headless CI and
+  // avoids the dice-return transition finishing while the screenshot is encoding.
+  const screenshot=async name=>{await pause(140);const r=await call('Page.captureScreenshot',{format:'png',captureBeyondViewport:false,optimizeForSpeed:true});fs.writeFileSync(path.join(output,name+'.png'),Buffer.from(r.data,'base64'));};
   const viewport=async(width,height,mobile=false)=>{await call('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile});await call('Emulation.setTouchEmulationEnabled',{enabled:mobile});await pause(180);};
   const click=async(x,y)=>{await call('Input.dispatchMouseEvent',{type:'mousePressed',x,y,button:'left',clickCount:1});await call('Input.dispatchMouseEvent',{type:'mouseReleased',x,y,button:'left',clickCount:1});};
   const touch=(type,touchPoints)=>call('Input.dispatchTouchEvent',{type,touchPoints});
@@ -45,6 +47,8 @@ try{
   assert.equal(await run("fetch('/assets/terrain/ocean.webp').then(r=>r.headers.get('content-type'))"),'image/webp','ocean art is served with image/webp');
   await until("typeof sandImage!=='undefined'&&sandImage.complete&&sandImage.naturalWidth===512&&sandImage.naturalHeight===512");
   assert.equal(await run("fetch('/assets/terrain/sand.webp').then(r=>r.headers.get('content-type'))"),'image/webp','sand art is served with image/webp');
+  await until("typeof foamImage!=='undefined'&&foamImage.complete&&foamImage.naturalWidth===512&&foamImage.naturalHeight===512");
+  assert.equal(await run("fetch('/assets/terrain/foam.webp').then(r=>r.headers.get('content-type'))"),'image/webp','foam art is served with image/webp');
   await until("Object.entries(resourceImages).filter(([r])=>r!=='desert').every(([,i])=>i.complete&&i.naturalWidth===256&&i.naturalHeight===256)");
   assert.equal(await run("fetch('/assets/resources/wood.webp').then(r=>r.headers.get('content-type'))"),'image/webp','resource art is served with image/webp');
   await until("[...document.querySelectorAll('.art-hex img')].every(i=>i.complete&&i.naturalWidth===256&&i.src.includes('/assets/resources/'))");
@@ -627,7 +631,7 @@ try{
   await until("typeof S!=='undefined'&&S?.viewer===0");
   assert.equal(await run('myToken'),originalToken,'normal room link resumes the player seat');
   assert.deepEqual(errors,[],'browser runtime errors');
-  console.log(JSON.stringify({passed:true,canvasClicks,players:3,touchChecks:['setup-confirm','pinch-with-pan','single-finger-pan','tap-after-pinch','discard-cards','trade-stepper'],viewports:['1440×960','390×844','320×844','320×568','768×844','844×390'],featureChecks:['trade-inventory','unavailable-reasons','sidebar-eight-players','turn-card-sort-motion','dock-hover','ai-only-room','mixed-room-eight','per-seat-difficulty','role-switch-reload','lobby-watch','spectator-token-isolation','spectator-host-reload','dice-roll-center-return','dice-roll-dedup','dice-roll-cancel','dice-roll-reduced-motion','watercolor-terrain-art','watercolor-ocean-background','narrow-island-coast','watercolor-resource-icons','watercolor-dev-cards','dev-card-hover-longpress','resource-gain-animation'],terrainDrawMs,screenshots:output,browserErrors:errors},null,2));
+  console.log(JSON.stringify({passed:true,canvasClicks,players:3,touchChecks:['setup-confirm','pinch-with-pan','single-finger-pan','tap-after-pinch','discard-cards','trade-stepper'],viewports:['1440×960','390×844','320×844','320×568','768×844','844×390'],featureChecks:['trade-inventory','unavailable-reasons','sidebar-eight-players','turn-card-sort-motion','dock-hover','ai-only-room','mixed-room-eight','per-seat-difficulty','role-switch-reload','lobby-watch','spectator-token-isolation','spectator-host-reload','dice-roll-center-return','dice-roll-dedup','dice-roll-cancel','dice-roll-reduced-motion','watercolor-terrain-art','watercolor-ocean-background','layered-island-coast','watercolor-resource-icons','watercolor-dev-cards','dev-card-hover-longpress','resource-gain-animation'],terrainDrawMs,screenshots:output,browserErrors:errors},null,2));
 } finally {
   socket?.terminate();chrome.kill();server.kill();
   await pause(200);try{fs.rmSync(profile,{recursive:true,force:true});}catch{}

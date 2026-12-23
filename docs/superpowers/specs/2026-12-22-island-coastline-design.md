@@ -5,6 +5,7 @@
 - 范围：五种地图（19／30／37／61／73 格）的棋盘海陆层次
 - 素材：`ui/海洋，背景.png` 的沙地与海水色调；用户提供的海岸线优化方案 B 与 1／2／3 临海边轮廓参考
 - 分支：`feat/island-coastline`（不合并到 `main`）
+- 后续迭代：[`2026-12-23-watercolor-coastline-refinement.md`](./2026-12-23-watercolor-coastline-refinement.md)
 
 ## 目标
 

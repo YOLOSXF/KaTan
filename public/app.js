@@ -1029,7 +1029,7 @@ for (const dock of [$('#handTray'), $('#actionbar')]) {
   const items = () => dock.querySelectorAll('.hand-card,.hand-dev,.abtn');
   const reset = () => items().forEach(item => { item.style.removeProperty('--dock-scale'); item.style.removeProperty('--dock-lift'); });
   dock.addEventListener('pointermove', e => {
-    if (e.pointerType !== 'mouse' || !matchMedia('(hover:hover) and (pointer:fine)').matches || matchMedia('(prefers-reduced-motion:reduce)').matches) return reset();
+    if (e.pointerType !== 'mouse' || matchMedia('(prefers-reduced-motion:reduce)').matches) return reset();
     items().forEach(item => {
       const box = item.getBoundingClientRect();
       const proximity = Math.max(0, 1 - Math.abs(e.clientX - box.x - box.width / 2) / 125);
@@ -1153,9 +1153,12 @@ function queueBuildPreview(btn) {
   const bar = $('#actionbar');
   if (!bar) return;
   for (const art of Object.values(BUILD_ART)) { const img = new Image(); img.src = art.card; }
-  const finePointer = () => matchMedia('(hover:hover) and (pointer:fine)').matches;
   bar.addEventListener('pointerover', e => {
-    if (e.pointerType !== 'mouse' || !finePointer()) return;
+    // A mouse pointer event is already an explicit hover intent. Do not also
+    // depend on the primary-pointer media query: hybrid/touch-first devices
+    // (and emulation that has switched back to desktop) can report hover:none
+    // even while a real mouse is attached.
+    if (e.pointerType !== 'mouse') return;
     const btn = e.target.closest?.('.build-btn');
     if (!btn || btn.contains(e.relatedTarget)) return;
     queueBuildPreview(btn);
@@ -1418,6 +1421,22 @@ document.addEventListener('pointermove', e => {
 document.addEventListener('pointerup', clearDevPress, { passive: true });
 document.addEventListener('pointercancel', clearDevPress, { passive: true });
 document.addEventListener('contextmenu', e => { if (e.target.closest?.('.dev-card-art')) e.preventDefault(); });
+// Keep mouse hover explanations working on hybrid/touch-first devices where the
+// primary-pointer media query reports hover:none even though a mouse is active.
+document.addEventListener('pointerover', e => {
+  if (e.pointerType !== 'mouse') return;
+  const art = e.target.closest?.('.dev-card-art');
+  const card = art?.closest('.dev-card');
+  if (!card) return;
+  closeDevCardTips(card);
+  card.classList.add('is-explaining');
+});
+document.addEventListener('pointerout', e => {
+  if (e.pointerType !== 'mouse') return;
+  const card = e.target.closest?.('.dev-card');
+  if (!card || card.contains(e.relatedTarget)) return;
+  if (!card.querySelector('.dev-card-art')?.matches(':focus-visible')) card.classList.remove('is-explaining');
+});
 
 window.openCards = () => {
   if (!S.cards || !me()) return;
@@ -1643,18 +1662,27 @@ oceanImage.decoding = 'async';
 oceanImage.onload = () => { oceanLayer = null; if (S) drawBoard(); };
 oceanImage.src = '/assets/terrain/ocean.webp';
 
-// Narrow shoreline under the tiles: wooden borders stay the main tile divider,
-// followed by a thin beach, shallow water, foam and a soft sea transition.
+// Shoreline under the tiles: wooden borders stay the main tile divider. Outside
+// them a warm beach fades through a turquoise shoal into layered, hand-painted
+// foam and finally the open sea. Only exposed hex edges receive these layers.
 const sandImage = new Image();
 sandImage.decoding = 'async';
 sandImage.onload = () => { boardLayer = null; if (S) drawBoard(); };
 sandImage.src = '/assets/terrain/sand.webp';
+// Seamless translucent foam lace used inside the shoal band, mirroring the
+// reusable `foam_layer` resource from the reference sheet.
+const foamImage = new Image();
+foamImage.decoding = 'async';
+foamImage.onload = () => { boardLayer = null; if (S) drawBoard(); };
+foamImage.src = '/assets/terrain/foam.webp';
 
 const COAST = {
-  sand: '#f8dea9',
-  halo: 'rgba(106,180,184,.24)',
-  shallow: 'rgba(111,197,195,.84)',
-  foam: 'rgba(251,246,232,.96)',
+  sand: '#f5dcaa',
+  sandWet: '#e4c692',
+  halo: 'rgba(121,207,209,.22)',
+  swell: 'rgba(92,188,195,.36)',
+  foamOuter: 'rgba(255,251,242,.52)',
+  foam: 'rgba(255,252,244,.97)',
   seeds: { small: .8, medium: 1.9, large: 3.2, epic: 4.4, twin: 5.7 },
   corners: [-90, -30, 30, 90, 150, 210].map(d => d * Math.PI / 180),
   // Neighbor directions in axial order and the matching hex edge (0 = upper-right
@@ -1682,15 +1710,18 @@ function getOceanLayer(w, hgt, dpr) {
     const scale = Math.max(w / iw, hgt / ih);
     const dw = iw * scale, dh = ih * scale;
     g.save();
-    g.filter = 'saturate(.80) contrast(.84) brightness(1.03)';
+    g.filter = 'saturate(1.04) contrast(1.02) brightness(.95)';
     g.drawImage(oceanImage, (w - dw) / 2, (hgt - dh) / 2, dw, dh);
     g.restore();
-    g.fillStyle = 'rgba(233,242,238,.24)';
+    // Keep the watercolor waves saturated; a thin cool glaze and a radial wash
+    // give the island a sunlit centre instead of flattening the whole sea grey.
+    g.fillStyle = 'rgba(12,92,120,.09)';
     g.fillRect(0, 0, w, hgt);
-    const vignette = g.createRadialGradient(w / 2, hgt / 2, Math.min(w, hgt) * .28, w / 2, hgt / 2, Math.max(w, hgt) * .78);
-    vignette.addColorStop(0, 'rgba(11,54,66,0)');
-    vignette.addColorStop(.72, 'rgba(11,54,66,.05)');
-    vignette.addColorStop(1, 'rgba(11,54,66,.20)');
+    const vignette = g.createRadialGradient(w / 2, hgt / 2, Math.min(w, hgt) * .18, w / 2, hgt / 2, Math.max(w, hgt) * .78);
+    vignette.addColorStop(0, 'rgba(179,231,225,.11)');
+    vignette.addColorStop(.46, 'rgba(93,188,197,.025)');
+    vignette.addColorStop(.76, 'rgba(7,57,78,.06)');
+    vignette.addColorStop(1, 'rgba(5,44,66,.20)');
     g.fillStyle = vignette;
     g.fillRect(0, 0, w, hgt);
   } else {
@@ -1738,20 +1769,31 @@ function wavyShoreSubpath(path, cx, cy, radius, extra, wobble, hex, seed) {
 }
 
 function shoreNoise(x, y, seed) {
-  return .50 * Math.sin(x * 2.05 + y * .55 + seed * 1.6)
-    + .28 * Math.sin(y * 2.55 - x * .45 + seed)
-    + .16 * Math.sin((x + y) * 4.2 - seed * 1.3)
-    + .06 * Math.sin((x - y) * 6.6 + seed * .8);
+  return .47 * Math.sin(x * 2.05 + y * .55 + seed * 1.6)
+    + .26 * Math.sin(y * 2.55 - x * .45 + seed)
+    + .15 * Math.sin((x + y) * 4.2 - seed * 1.3)
+    + .08 * Math.sin((x - y) * 6.6 + seed * .8)
+    + .04 * Math.sin((x * 1.7 - y) * 9.4 + seed * 2.2);
 }
 
+// Pixel radii from the wooden frame outwards: dry sand, wet sand rim, inner
+// shoal, outer shoal, foam, soft foam, swelling wash and final halo. Keeping the
+// shared floors small leaves narrow-screen maps legible instead of burying them
+// under an oversized coast.
 function shoreOffsets(s) {
-  const sand = Math.max(.145 * s, 2.5);
-  const shallow = sand + Math.max(.105 * s, 3.2);
-  const foam = shallow + Math.max(.035 * s, 1.5);
-  return { sand, shallow, foam, halo: foam + Math.max(.045 * s, 1.8) };
+  const sand = Math.max(.145 * s, 1.5);
+  const wet = sand + Math.max(.025 * s, .5);
+  const shallow = wet + Math.max(.055 * s, 1.2);
+  const shelf = shallow + Math.max(.065 * s, 1.2);
+  const foam = shelf + Math.max(.045 * s, .9);
+  const foamOuter = foam + Math.max(.020 * s, .45);
+  const swell = foamOuter + Math.max(.030 * s, .5);
+  const halo = swell + Math.max(.036 * s, .65);
+  return { sand, wet, shallow, shelf, foam, foamOuter, swell, halo,
+    mist: halo + Math.max(.050 * s, .7) };
 }
 
-// A narrow shoreline and the terrain art are composed into one view-sized
+// The layered shoreline and terrain art are composed into one view-sized
 // layer. Per-frame drawing is then just the ocean plus this layer; numbers,
 // highlights, ports and pieces are drawn above it as before.
 function getBoardLayer(w, hgt, dpr) {
@@ -1768,10 +1810,12 @@ function getBoardLayer(w, hgt, dpr) {
   const s = view.scale, k = s / 202;
   const seed = COAST.seeds[S.settings?.mapSize] ?? (S.map.hexes.length * .173);
   const sandReady = !!(sandImage.complete && sandImage.naturalWidth);
+  const foamReady = !!(foamImage.complete && foamImage.naturalWidth);
 
-  // Wooden tile borders stay the main divider. Outside them: thin beach,
-  // shallow water, a soft foam line, then the sea. The outline is displaced by
-  // a world-space wash so neighbouring tiles share the same organic shoreline.
+  // Wooden tile borders stay the main divider. The coast is built from a
+  // shared world-space wash: soft outer glazing, a foamy rim, a two-step
+  // turquoise shoal and finally wet and dry sand. Only edges facing empty sea
+  // are sampled for the foam lace, so inland borders never gain a second coast.
   const offsets = shoreOffsets(s);
   const shore = S.map.hexes.map(h => {
     const [sx, sy] = W2S(h.x, h.y);
@@ -1782,62 +1826,146 @@ function getBoardLayer(w, hgt, dpr) {
     for (const t of shore) wavyShoreSubpath(p, t.cx, t.cy, s, offsets[band], wobble * s, t.h, seed);
     return p;
   };
-  const haloPath = shorePath('halo', .091);
-  const foamPath = shorePath('foam', .087);
-  const shallowPath = shorePath('shallow', .082);
-  g.fillStyle = COAST.halo; g.fill(haloPath);
-  g.fillStyle = COAST.foam; g.fill(foamPath);
-  g.fillStyle = COAST.shallow; g.fill(shallowPath);
-
-  // Broken foam crests inside the shallow water, clipped to the shallow union.
-  // Marks falling under the beach or tiles are covered by the later fills.
   const occupied = new Set(S.map.hexes.map(h => `${h.q},${h.r}`));
-  g.save();
-  g.clip(shallowPath);
-  g.strokeStyle = 'rgba(255,253,244,.86)';
-  g.fillStyle = 'rgba(255,253,244,.64)';
-  g.lineCap = 'round'; g.lineJoin = 'round';
+  const openEdges = [];
   for (const t of shore) {
     const h = t.h;
     for (const [dir, edge] of COAST.neighborEdges) {
       if (occupied.has(`${h.q + dir[0]},${h.r + dir[1]}`)) continue;
       const c1 = COAST.corners[edge], c2 = COAST.corners[(edge + 1) % 6], nrm = COAST.normals[edge];
-      const lx1 = Math.cos(c1) * s, ly1 = Math.sin(c1) * s;
-      const lx2 = Math.cos(c2) * s, ly2 = Math.sin(c2) * s;
-      const phase = seed + h.x * .13 + h.y * .17 + edge * .31;
-      g.beginPath();
-      for (let k = 0; k <= 14; k++) {
-        const f = k / 14;
-        const wx = h.x + (lx1 + (lx2 - lx1) * f) / s;
-        const wy = h.y + (ly1 + (ly2 - ly1) * f) / s;
-        const n = shoreNoise(wx, wy, seed);
-        const d = offsets.sand + .045 * s + .060 * s * n
-          + .012 * s * Math.sin(f * Math.PI * 3 + phase * 1.7);
-        const x = t.cx + lx1 + (lx2 - lx1) * f + nrm[0] * d;
-        const y = t.cy + ly1 + (ly2 - ly1) * f + nrm[1] * d;
-        if (k === 0) g.moveTo(x, y); else g.lineTo(x, y);
+      openEdges.push({
+        t, edge, nrm,
+        lx1: Math.cos(c1) * s, ly1: Math.sin(c1) * s,
+        lx2: Math.cos(c2) * s, ly2: Math.sin(c2) * s,
+        phase: seed + h.x * .13 + h.y * .17 + edge * .31,
+      });
+    }
+  }
+  const seeded = (e, salt) => {
+    const v = Math.sin((e.t.h.x * 17.3 + e.t.h.y * 31.7 + e.edge * 7.13
+      + salt * 13.17 + seed * 41.9) * 12.9898) * 43758.5453;
+    return v - Math.floor(v);
+  };
+  const edgeNoise = (e, f, nudge = 0) => shoreNoise(
+    e.t.h.x + (e.lx1 + (e.lx2 - e.lx1) * f) / s,
+    e.t.h.y + (e.ly1 + (e.ly2 - e.ly1) * f) / s, seed + nudge);
+  const across = (e, f, d) => [
+    e.t.cx + e.lx1 + (e.lx2 - e.lx1) * f + e.nrm[0] * d,
+    e.t.cy + e.ly1 + (e.ly2 - e.ly1) * f + e.nrm[1] * d,
+  ];
+
+  const mistPath = shorePath('mist', .18);
+  const haloPath = shorePath('halo', .158);
+  const swellPath = shorePath('swell', .146);
+  const foamOuterPath = shorePath('foamOuter', .136);
+  const foamPath = shorePath('foam', .126);
+  const shelfPath = shorePath('shelf', .096);
+  const shallowPath = shorePath('shallow', .086);
+  const sandWetPath = shorePath('wet', .026);
+  const sandPath = shorePath('sand', .018);
+
+  // Feather the outside edge with overlapping translucent washes before laying
+  // in the opaque sand and shoal. Different wobble amplitudes give each band
+  // its own watercolor edge instead of a mechanically parallel outline. Stacked
+  // low-alpha layers stay soft without an expensive full-canvas blur filter.
+  g.fillStyle = 'rgba(126,208,212,.095)'; g.fill(mistPath);
+  g.fillStyle = COAST.halo; g.fill(haloPath);
+  g.fillStyle = COAST.swell; g.fill(swellPath);
+  g.fillStyle = COAST.foamOuter; g.fill(foamOuterPath);
+  g.fillStyle = COAST.foam; g.fill(foamPath);
+
+  // A chain of irregular white scallops makes the foam rim frothy and organic.
+  // These puffs are clipped to the soft swelling wash and partly covered when
+  // the shoal is laid on top, producing a jagged, painterly white ring.
+  g.save();
+  g.clip(swellPath);
+  for (const e of openEdges) {
+    for (let j = 0; j < 6; j++) {
+      const f = .07 + seeded(e, j * 1.7 + 3.3) * .86;
+      const d = offsets.foam + (.002 + .031 * seeded(e, j * 2.3 + 6.6)) * s;
+      const [x, y] = across(e, f, d);
+      const r = Math.max(.55, (.007 + .016 * seeded(e, j + 1.2)) * s);
+      g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2);
+      g.fillStyle = `rgba(255,251,242,${.44 + .38 * seeded(e, j + 12.4)})`;
+      g.fill();
+    }
+  }
+  g.restore();
+
+  const shelfFill = g.createLinearGradient(0, 0, cw, ch);
+  shelfFill.addColorStop(0, 'rgba(93,188,189,.96)');
+  shelfFill.addColorStop(.5, 'rgba(71,170,180,.96)');
+  shelfFill.addColorStop(1, 'rgba(56,147,170,.96)');
+  g.fillStyle = shelfFill; g.fill(shelfPath);
+  const shallowFill = g.createLinearGradient(0, ch, cw, 0);
+  shallowFill.addColorStop(0, 'rgba(126,210,205,.95)');
+  shallowFill.addColorStop(.55, 'rgba(146,221,214,.95)');
+  shallowFill.addColorStop(1, 'rgba(164,229,219,.95)');
+  g.fillStyle = shallowFill; g.fill(shallowPath);
+
+  // Reusable watercolor foam texture (the reference sheet's `foam_layer`) adds
+  // soft wandering white lace across the shoal. It is clipped to the same union
+  // as the hand-drawn crests and anchored in board space so it moves with the
+  // map while panning or zooming.
+  if (foamReady) {
+    const foamPattern = g.createPattern(foamImage, 'repeat');
+    if (foamPattern) {
+      if (typeof foamPattern.setTransform === 'function') {
+        const ps = s / 112;
+        foamPattern.setTransform(new DOMMatrix([ps, 0, 0, ps, view.ox + padX, view.oy + padY]));
       }
-      g.setLineDash([
-        (.16 + .04 * Math.sin(phase)) * s,
-        (.06 + .02 * Math.cos(phase * 1.3)) * s,
-      ]);
-      g.lineWidth = Math.max(1, .017 * s);
-      g.stroke();
-      for (let j = 0; j < 2; j++) {
-        const f = .28 + .44 * j + .1 * Math.sin(phase + j);
-        const n = shoreNoise(h.x + (lx1 + (lx2 - lx1) * f) / s, h.y + (ly1 + (ly2 - ly1) * f) / s, seed);
-        const d = offsets.sand + .085 * s + .060 * s * n;
+      g.save();
+      g.clip(shelfPath);
+      g.globalAlpha = .52;
+      g.fillStyle = foamPattern;
+      g.fillRect(0, 0, cw, ch);
+      g.restore();
+    }
+  }
+
+  // Lace-like broken crests and froth dots replace the old dashed lane marker.
+  // The outer layer hugs the foam, the inner layer breaks up the light shoal.
+  g.save();
+  g.clip(shelfPath);
+  g.lineCap = 'round'; g.lineJoin = 'round';
+  for (const e of openEdges) {
+    for (let layer = 0; layer < 2; layer++) {
+      const pieces = layer ? 2 : 1;
+      for (let j = 0; j < pieces; j++) {
+        const start = .05 + seeded(e, layer * 5 + j * 2.3 + .7) * .58;
+        const span = Math.min(.93 - start, .18 + seeded(e, layer * 8 + j * 3.1 + 2.2) * .34);
+        const base = layer ? offsets.shelf - .024 * s : offsets.shallow + .012 * s;
         g.beginPath();
-        g.arc(t.cx + lx1 + (lx2 - lx1) * f + nrm[0] * d,
-          t.cy + ly1 + (ly2 - ly1) * f + nrm[1] * d, Math.max(.8, .008 * s), 0, Math.PI * 2);
+        for (let n = 0; n <= 12; n++) {
+          const f = start + span * n / 12;
+          const d = base + .020 * s * edgeNoise(e, f, layer * .31)
+            + .009 * s * Math.sin(f * Math.PI * 5 + e.phase * 1.6 + layer);
+          const [x, y] = across(e, f, d);
+          if (n === 0) g.moveTo(x, y); else g.lineTo(x, y);
+        }
+        g.strokeStyle = layer ? 'rgba(255,252,244,.82)' : 'rgba(255,249,236,.54)';
+        g.lineWidth = Math.max(.65, (layer ? .011 : .008) * s);
+        g.stroke();
+      }
+      const bubbles = layer ? 3 : 2;
+      for (let j = 0; j < bubbles; j++) {
+        const f = .09 + seeded(e, layer * 4 + j * 1.9 + 5.1) * .82;
+        const d = offsets.shelf - .020 * s + .022 * s * edgeNoise(e, f, layer * .2);
+        const [x, y] = across(e, f, d);
+        const r = Math.max(.55, (.004 + .006 * seeded(e, j + layer * 3.8 + 8.2)) * s);
+        g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2);
+        g.fillStyle = `rgba(255,252,243,${.44 + .28 * seeded(e, j + 2.7)})`;
         g.fill();
       }
     }
   }
   g.restore();
 
-  const sandPath = shorePath('sand', .018);
-  g.fillStyle = COAST.sand;
+  // Wet sand forms a slightly darker lip under the surf; the dry part carries
+  // the watercolor sand grain. The pattern is anchored in world space so the
+  // beach keeps the same texture while the board is panned.
+  g.fillStyle = COAST.sandWet; g.fill(sandWetPath);
+  g.fillStyle = COAST.sand; g.fill(sandPath);
   if (sandReady) {
     const pattern = g.createPattern(sandImage, 'repeat');
     if (pattern) {
@@ -1845,10 +1973,26 @@ function getBoardLayer(w, hgt, dpr) {
         const ps = s / 96;
         pattern.setTransform(new DOMMatrix([ps, 0, 0, ps, view.ox + padX, view.oy + padY]));
       }
-      g.fillStyle = pattern;
+      g.save(); g.globalAlpha = .55; g.fillStyle = pattern; g.fill(sandPath); g.restore();
     }
   }
-  g.fill(sandPath);
+  // A few loose grains and shell flecks keep the beach from reading as a flat
+  // strip when zoomed in, without competing with the terrain artwork.
+  g.save();
+  g.clip(sandWetPath);
+  for (const e of openEdges) {
+    for (let j = 0; j < 4; j++) {
+      const f = .08 + seeded(e, j + 23.1) * .84;
+      const d = offsets.sand + .006 * s + (offsets.wet - offsets.sand) * seeded(e, j + 31.7);
+      const [x, y] = across(e, f, d);
+      const r = Math.max(.35, (.0024 + .0035 * seeded(e, j + 41.9)) * s);
+      g.beginPath(); g.ellipse(x, y, r * 1.25, r * .72,
+        seeded(e, j + 9.7) * Math.PI, 0, Math.PI * 2);
+      g.fillStyle = j % 2 ? 'rgba(160,118,66,.14)' : 'rgba(255,246,220,.24)';
+      g.fill();
+    }
+  }
+  g.restore();
 
   // Terrain art only: the coast stays outside the wooden tile borders.
   for (const h of S.map.hexes) {
@@ -1934,7 +2078,15 @@ function fitBoard() {
   const xs=points.map(p=>p[0]),ys=points.map(p=>p[1]);
   const minX=Math.min(...xs),maxX=Math.max(...xs),minY=Math.min(...ys),maxY=Math.max(...ys);
   const landscape=w>h*1.8&&h<400,top=landscape?43:w<620?87:57,bottom=landscape?49:w<620?77:67;
-  const scale=Math.max(1,Math.min((w-30)/(maxX-minX),(h-top-bottom)/(maxY-minY)));
+  let scale=Math.max(1,Math.min((w-30)/(maxX-minX),(h-top-bottom)/(maxY-minY)));
+  // The base fit already leaves ~15px of breathing room. Only reserve extra
+  // room when the layered coast is wider than that, so small screens do not pay
+  // for a slightly bigger shore by shrinking the whole board. The radii have
+  // pixel floors, hence a couple of short fixed-point passes.
+  for(let i=0;i<4;i++){
+    const extra=Math.max(0,shoreOffsets(scale).mist-15)/scale;
+    scale=Math.max(1,Math.min((w-30)/(maxX-minX+extra*2),(h-top-bottom)/(maxY-minY+extra*2)));
+  }
   fitScale=scale;view={scale,ox:w/2-(minX+maxX)/2*scale,oy:top+(h-top-bottom)/2-(minY+maxY)/2*scale};
   boardSize={w,h};
 }
