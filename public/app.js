@@ -1678,13 +1678,16 @@ function getOceanLayer(w, hgt, dpr) {
     const iw = oceanImage.naturalWidth, ih = oceanImage.naturalHeight;
     const scale = Math.max(w / iw, hgt / ih);
     const dw = iw * scale, dh = ih * scale;
+    g.save();
+    g.filter = 'saturate(.80) contrast(.84) brightness(1.03)';
     g.drawImage(oceanImage, (w - dw) / 2, (hgt - dh) / 2, dw, dh);
-    g.fillStyle = 'rgba(238,244,237,.20)';
+    g.restore();
+    g.fillStyle = 'rgba(233,242,238,.24)';
     g.fillRect(0, 0, w, hgt);
     const vignette = g.createRadialGradient(w / 2, hgt / 2, Math.min(w, hgt) * .28, w / 2, hgt / 2, Math.max(w, hgt) * .78);
     vignette.addColorStop(0, 'rgba(11,54,66,0)');
-    vignette.addColorStop(.72, 'rgba(11,54,66,.06)');
-    vignette.addColorStop(1, 'rgba(11,54,66,.24)');
+    vignette.addColorStop(.72, 'rgba(11,54,66,.05)');
+    vignette.addColorStop(1, 'rgba(11,54,66,.20)');
     g.fillStyle = vignette;
     g.fillRect(0, 0, w, hgt);
   } else {
@@ -1717,12 +1720,8 @@ function roundedHexSubpath(path, cx, cy, radius, extra) {
   path.closePath();
 }
 
-function coastBase(hex, s, seed) {
-  const wobble = .5
-    + .30 * Math.sin(hex.x * .62 + seed)
-    + .14 * Math.sin(hex.y * .83 - seed * 1.2)
-    + .06 * Math.sin((hex.x + hex.y) * 1.35 + seed * .5);
-  return Math.max((.132 + .026 * wobble) * s, 2.5);
+function coastBase(s) {
+  return Math.max(.145 * s, 2.5);
 }
 
 // A narrow shoreline and the terrain art are composed into one view-sized
@@ -1747,13 +1746,13 @@ function getBoardLayer(w, hgt, dpr) {
   // shallow water, a soft foam line, then the sea.
   const shore = S.map.hexes.map(h => {
     const [sx, sy] = W2S(h.x, h.y);
-    const sand = coastBase(h, s, seed);
+    const sand = coastBase(s);
     const swell = .5
-      + .30 * Math.sin(h.x * .77 - seed * .8)
-      + .20 * Math.sin(h.y * 1.06 + seed * .4);
-    const shallow = sand + Math.max((.080 + .022 * swell) * s, 2.2);
+      + .32 * Math.sin(h.x * .74 - seed * .8)
+      + .18 * Math.sin(h.y * .93 + seed * .5);
+    const shallow = sand + Math.max((.080 + .028 * swell) * s, 2.4);
     const foam = shallow + Math.max(.03 * s, 1.2);
-    const halo = foam + Math.max(.045 * s, 1.5);
+    const halo = foam + Math.max(.04 * s, 1.5);
     return { cx: sx + padX, cy: sy + padY, sand, shallow, foam, halo };
   });
   const unionPath = band => {
