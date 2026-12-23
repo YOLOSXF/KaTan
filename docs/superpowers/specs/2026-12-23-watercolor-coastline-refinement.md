@@ -4,6 +4,7 @@
 - 分支：`feat/island-coastline`
 - 范围：公开棋盘 Canvas 的海岸绘制与海洋底色；不改服务端、地图坐标、港口锚点、点击命中或规则逻辑
 - 参考：用户提供的 1／2／3 条临海边六边形轮廓、分层素材表、完整海岸参考图
+- 后续迭代：[`2026-12-24-coastline-reference-alignment.md`](./2026-12-24-coastline-reference-alignment.md)（按新参考图重排为「沙岸 → 贴身白浪 → 浅海」）
 
 ## 现状判断
 

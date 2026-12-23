@@ -49,6 +49,8 @@ try{
   assert.equal(await run("fetch('/assets/terrain/sand.webp').then(r=>r.headers.get('content-type'))"),'image/webp','sand art is served with image/webp');
   await until("typeof foamImage!=='undefined'&&foamImage.complete&&foamImage.naturalWidth===512&&foamImage.naturalHeight===512");
   assert.equal(await run("fetch('/assets/terrain/foam.webp').then(r=>r.headers.get('content-type'))"),'image/webp','foam art is served with image/webp');
+  await until("typeof shallowImage!=='undefined'&&shallowImage.complete&&shallowImage.naturalWidth===512&&shallowImage.naturalHeight===512");
+  assert.equal(await run("fetch('/assets/terrain/shallow.webp').then(r=>r.headers.get('content-type'))"),'image/webp','shallow art is served with image/webp');
   await until("Object.entries(resourceImages).filter(([r])=>r!=='desert').every(([,i])=>i.complete&&i.naturalWidth===256&&i.naturalHeight===256)");
   assert.equal(await run("fetch('/assets/resources/wood.webp').then(r=>r.headers.get('content-type'))"),'image/webp','resource art is served with image/webp');
   await until("[...document.querySelectorAll('.art-hex img')].every(i=>i.complete&&i.naturalWidth===256&&i.src.includes('/assets/resources/'))");
