@@ -1657,6 +1657,9 @@ const COAST = {
   foam: 'rgba(251,246,232,.96)',
   seeds: { small: .8, medium: 1.9, large: 3.2, epic: 4.4, twin: 5.7 },
   corners: [-90, -30, 30, 90, 150, 210].map(d => d * Math.PI / 180),
+  // Neighbor directions in axial order and the matching hex edge (0 = upper-right
+  // of the vertex sequence, 2 = lower-right).
+  neighborEdges: [[[1,0],1],[[1,-1],0],[[0,-1],5],[[-1,0],4],[[-1,1],3],[[0,1],2]],
 };
 (() => {
   const p = COAST.corners.map(a => [Math.cos(a), Math.sin(a)]);
@@ -1701,27 +1704,51 @@ function getOceanLayer(w, hgt, dpr) {
   return layer;
 }
 
-// A tile buffered by `extra` pixels: straight offset sides joined by arcs at the
-// hex corners. Filling the subpaths as one path gives the union of all tiles.
-function roundedHexSubpath(path, cx, cy, radius, extra) {
+// A tile buffered by `extra` pixels, sampled along its rounded sides and arcs
+// so the shoreline can be gently displaced without per-tile joints. Filling all
+// tile subpaths as one Path2D gives a seamless union for any 1/2/3-edge coast.
+function wavyShoreSubpath(path, cx, cy, radius, extra, wobble, hex, seed) {
+  let first = true;
+  const addPoint = (lx, ly) => {
+    const n = shoreNoise(hex.x + lx / radius, hex.y + ly / radius, seed);
+    const len = Math.hypot(lx, ly) || 1;
+    const x = cx + lx + lx / len * wobble * n;
+    const y = cy + ly + ly / len * wobble * n;
+    if (first) { path.moveTo(x, y); first = false; } else path.lineTo(x, y);
+  };
   for (let i = 0; i < 6; i++) {
     const prev = COAST.normals[(i + 5) % 6], next = COAST.normals[i];
     const a0 = Math.atan2(prev[1], prev[0]);
     let da = Math.atan2(next[1], next[0]) - a0;
     if (da > Math.PI) da -= Math.PI * 2; else if (da < -Math.PI) da += Math.PI * 2;
-    const vx = cx + Math.cos(COAST.corners[i]) * radius;
-    const vy = cy + Math.sin(COAST.corners[i]) * radius;
-    for (let j = 0; j <= 5; j++) {
-      const a = a0 + da * j / 5;
-      const x = vx + Math.cos(a) * extra, y = vy + Math.sin(a) * extra;
-      if (i === 0 && j === 0) path.moveTo(x, y); else path.lineTo(x, y);
+    const vx = Math.cos(COAST.corners[i]) * radius, vy = Math.sin(COAST.corners[i]) * radius;
+    for (let j = 0; j <= 6; j++) {
+      const a = a0 + da * j / 6;
+      addPoint(vx + Math.cos(a) * extra, vy + Math.sin(a) * extra);
+    }
+    const nvx = Math.cos(COAST.corners[(i + 1) % 6]) * radius;
+    const nvy = Math.sin(COAST.corners[(i + 1) % 6]) * radius;
+    for (let k = 1; k < 4; k++) {
+      const t = k / 4;
+      addPoint(vx + (nvx - vx) * t + next[0] * extra,
+        vy + (nvy - vy) * t + next[1] * extra);
     }
   }
   path.closePath();
 }
 
-function coastBase(s) {
-  return Math.max(.145 * s, 2.5);
+function shoreNoise(x, y, seed) {
+  return .50 * Math.sin(x * 2.05 + y * .55 + seed * 1.6)
+    + .28 * Math.sin(y * 2.55 - x * .45 + seed)
+    + .16 * Math.sin((x + y) * 4.2 - seed * 1.3)
+    + .06 * Math.sin((x - y) * 6.6 + seed * .8);
+}
+
+function shoreOffsets(s) {
+  const sand = Math.max(.145 * s, 2.5);
+  const shallow = sand + Math.max(.105 * s, 3.2);
+  const foam = shallow + Math.max(.035 * s, 1.5);
+  return { sand, shallow, foam, halo: foam + Math.max(.045 * s, 1.8) };
 }
 
 // A narrow shoreline and the terrain art are composed into one view-sized
@@ -1743,27 +1770,73 @@ function getBoardLayer(w, hgt, dpr) {
   const sandReady = !!(sandImage.complete && sandImage.naturalWidth);
 
   // Wooden tile borders stay the main divider. Outside them: thin beach,
-  // shallow water, a soft foam line, then the sea.
+  // shallow water, a soft foam line, then the sea. The outline is displaced by
+  // a world-space wash so neighbouring tiles share the same organic shoreline.
+  const offsets = shoreOffsets(s);
   const shore = S.map.hexes.map(h => {
     const [sx, sy] = W2S(h.x, h.y);
-    const sand = coastBase(s);
-    const swell = .5
-      + .32 * Math.sin(h.x * .74 - seed * .8)
-      + .18 * Math.sin(h.y * .93 + seed * .5);
-    const shallow = sand + Math.max((.080 + .028 * swell) * s, 2.4);
-    const foam = shallow + Math.max(.03 * s, 1.2);
-    const halo = foam + Math.max(.04 * s, 1.5);
-    return { cx: sx + padX, cy: sy + padY, sand, shallow, foam, halo };
+    return { h, cx: sx + padX, cy: sy + padY };
   });
-  const unionPath = band => {
+  const shorePath = (band, wobble) => {
     const p = new Path2D();
-    for (const t of shore) roundedHexSubpath(p, t.cx, t.cy, s, t[band]);
+    for (const t of shore) wavyShoreSubpath(p, t.cx, t.cy, s, offsets[band], wobble * s, t.h, seed);
     return p;
   };
-  g.fillStyle = COAST.halo; g.fill(unionPath('halo'));
-  g.fillStyle = COAST.foam; g.fill(unionPath('foam'));
-  g.fillStyle = COAST.shallow; g.fill(unionPath('shallow'));
-  const sandPath = unionPath('sand');
+  const haloPath = shorePath('halo', .091);
+  const foamPath = shorePath('foam', .087);
+  const shallowPath = shorePath('shallow', .082);
+  g.fillStyle = COAST.halo; g.fill(haloPath);
+  g.fillStyle = COAST.foam; g.fill(foamPath);
+  g.fillStyle = COAST.shallow; g.fill(shallowPath);
+
+  // Broken foam crests inside the shallow water, clipped to the shallow union.
+  // Marks falling under the beach or tiles are covered by the later fills.
+  const occupied = new Set(S.map.hexes.map(h => `${h.q},${h.r}`));
+  g.save();
+  g.clip(shallowPath);
+  g.strokeStyle = 'rgba(255,253,244,.86)';
+  g.fillStyle = 'rgba(255,253,244,.64)';
+  g.lineCap = 'round'; g.lineJoin = 'round';
+  for (const t of shore) {
+    const h = t.h;
+    for (const [dir, edge] of COAST.neighborEdges) {
+      if (occupied.has(`${h.q + dir[0]},${h.r + dir[1]}`)) continue;
+      const c1 = COAST.corners[edge], c2 = COAST.corners[(edge + 1) % 6], nrm = COAST.normals[edge];
+      const lx1 = Math.cos(c1) * s, ly1 = Math.sin(c1) * s;
+      const lx2 = Math.cos(c2) * s, ly2 = Math.sin(c2) * s;
+      const phase = seed + h.x * .13 + h.y * .17 + edge * .31;
+      g.beginPath();
+      for (let k = 0; k <= 14; k++) {
+        const f = k / 14;
+        const wx = h.x + (lx1 + (lx2 - lx1) * f) / s;
+        const wy = h.y + (ly1 + (ly2 - ly1) * f) / s;
+        const n = shoreNoise(wx, wy, seed);
+        const d = offsets.sand + .045 * s + .060 * s * n
+          + .012 * s * Math.sin(f * Math.PI * 3 + phase * 1.7);
+        const x = t.cx + lx1 + (lx2 - lx1) * f + nrm[0] * d;
+        const y = t.cy + ly1 + (ly2 - ly1) * f + nrm[1] * d;
+        if (k === 0) g.moveTo(x, y); else g.lineTo(x, y);
+      }
+      g.setLineDash([
+        (.16 + .04 * Math.sin(phase)) * s,
+        (.06 + .02 * Math.cos(phase * 1.3)) * s,
+      ]);
+      g.lineWidth = Math.max(1, .017 * s);
+      g.stroke();
+      for (let j = 0; j < 2; j++) {
+        const f = .28 + .44 * j + .1 * Math.sin(phase + j);
+        const n = shoreNoise(h.x + (lx1 + (lx2 - lx1) * f) / s, h.y + (ly1 + (ly2 - ly1) * f) / s, seed);
+        const d = offsets.sand + .085 * s + .060 * s * n;
+        g.beginPath();
+        g.arc(t.cx + lx1 + (lx2 - lx1) * f + nrm[0] * d,
+          t.cy + ly1 + (ly2 - ly1) * f + nrm[1] * d, Math.max(.8, .008 * s), 0, Math.PI * 2);
+        g.fill();
+      }
+    }
+  }
+  g.restore();
+
+  const sandPath = shorePath('sand', .018);
   g.fillStyle = COAST.sand;
   if (sandReady) {
     const pattern = g.createPattern(sandImage, 'repeat');
