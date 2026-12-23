@@ -1643,30 +1643,20 @@ oceanImage.decoding = 'async';
 oceanImage.onload = () => { oceanLayer = null; if (S) drawBoard(); };
 oceanImage.src = '/assets/terrain/ocean.webp';
 
-// Shared island baseplate: all tiles sit on one pale, uneven mat, while the
-// uploaded coast tiles provide the actual beaches, shallows and surf.
+// Narrow shoreline under the tiles: wooden borders stay the main tile divider,
+// followed by a thin beach, shallow water, foam and a soft sea transition.
 const sandImage = new Image();
 sandImage.decoding = 'async';
 sandImage.onload = () => { boardLayer = null; if (S) drawBoard(); };
 sandImage.src = '/assets/terrain/sand.webp';
 
-// Reusable coast bands cut from the uploaded coastal tile set. Each band keeps
-// the original terrain upright and covers one sea-facing edge of its hex.
-const coastBandImages = Object.fromEntries([...RES, 'desert'].map(r => {
-  const img = new Image();
-  img.decoding = 'async';
-  img.onload = () => { boardLayer = null; if (S) drawBoard(); };
-  img.src = `/assets/terrain/coast/${r}.webp`;
-  return [r, img];
-}));
-
 const COAST = {
   sand: '#f8dea9',
+  halo: 'rgba(106,180,184,.24)',
+  shallow: 'rgba(111,197,195,.84)',
+  foam: 'rgba(251,246,232,.96)',
   seeds: { small: .8, medium: 1.9, large: 3.2, epic: 4.4, twin: 5.7 },
   corners: [-90, -30, 30, 90, 150, 210].map(d => d * Math.PI / 180),
-  // Neighbor directions in axial order and the matching hex edge (0 = upper-right,
-  // 2 = lower-right, the orientation of the uploaded coast band).
-  neighborEdges: [[[1,0],1],[[1,-1],0],[[0,-1],5],[[-1,0],4],[[-1,1],3],[[0,1],2]],
 };
 (() => {
   const p = COAST.corners.map(a => [Math.cos(a), Math.sin(a)]);
@@ -1729,13 +1719,13 @@ function roundedHexSubpath(path, cx, cy, radius, extra) {
 
 function coastBase(hex, s, seed) {
   const wobble = .5
-    + .28 * Math.sin(hex.x * .82 + seed)
-    + .16 * Math.sin(hex.y * 1.07 - seed * 1.4)
-    + .06 * Math.sin((hex.x + hex.y) * 1.7 + seed * .6);
-  return Math.max((.252 + .072 * wobble) * s, 3);
+    + .30 * Math.sin(hex.x * .62 + seed)
+    + .14 * Math.sin(hex.y * .83 - seed * 1.2)
+    + .06 * Math.sin((hex.x + hex.y) * 1.35 + seed * .5);
+  return Math.max((.132 + .026 * wobble) * s, 2.5);
 }
 
-// The island mat, terrain art and coast bands are composed into one view-sized
+// A narrow shoreline and the terrain art are composed into one view-sized
 // layer. Per-frame drawing is then just the ocean plus this layer; numbers,
 // highlights, ports and pieces are drawn above it as before.
 function getBoardLayer(w, hgt, dpr) {
@@ -1753,22 +1743,28 @@ function getBoardLayer(w, hgt, dpr) {
   const seed = COAST.seeds[S.settings?.mapSize] ?? (S.map.hexes.length * .173);
   const sandReady = !!(sandImage.complete && sandImage.naturalWidth);
 
-  // Pale, slightly irregular board mat under every tile.
-  const mats = S.map.hexes.map(h => {
+  // Wooden tile borders stay the main divider. Outside them: thin beach,
+  // shallow water, a soft foam line, then the sea.
+  const shore = S.map.hexes.map(h => {
     const [sx, sy] = W2S(h.x, h.y);
-    const land = coastBase(h, s, seed);
-    return { cx: sx + padX, cy: sy + padY, land, rim: land + 1.5 };
+    const sand = coastBase(h, s, seed);
+    const swell = .5
+      + .30 * Math.sin(h.x * .77 - seed * .8)
+      + .20 * Math.sin(h.y * 1.06 + seed * .4);
+    const shallow = sand + Math.max((.080 + .022 * swell) * s, 2.2);
+    const foam = shallow + Math.max(.03 * s, 1.2);
+    const halo = foam + Math.max(.045 * s, 1.5);
+    return { cx: sx + padX, cy: sy + padY, sand, shallow, foam, halo };
   });
   const unionPath = band => {
     const p = new Path2D();
-    for (const t of mats) roundedHexSubpath(p, t.cx, t.cy, s, t[band]);
+    for (const t of shore) roundedHexSubpath(p, t.cx, t.cy, s, t[band]);
     return p;
   };
-  g.save();
-  g.shadowColor = 'rgba(8,42,50,.28)'; g.shadowBlur = 8; g.shadowOffsetY = 2;
-  g.fillStyle = 'rgba(128,98,58,.88)'; g.fill(unionPath('rim'));
-  g.restore();
-  const landPath = unionPath('land');
+  g.fillStyle = COAST.halo; g.fill(unionPath('halo'));
+  g.fillStyle = COAST.foam; g.fill(unionPath('foam'));
+  g.fillStyle = COAST.shallow; g.fill(unionPath('shallow'));
+  const sandPath = unionPath('sand');
   g.fillStyle = COAST.sand;
   if (sandReady) {
     const pattern = g.createPattern(sandImage, 'repeat');
@@ -1780,10 +1776,9 @@ function getBoardLayer(w, hgt, dpr) {
       g.fillStyle = pattern;
     }
   }
-  g.fill(landPath);
+  g.fill(sandPath);
 
-  // Terrain art, then the uploaded coast band for every sea-facing side.
-  const occupied = new Set(S.map.hexes.map(h => `${h.q},${h.r}`));
+  // Terrain art only: the coast stays outside the wooden tile borders.
   for (const h of S.map.hexes) {
     const [sx, sy] = W2S(h.x, h.y);
     const cx = sx + padX, cy = sy + padY;
@@ -1809,17 +1804,6 @@ function getBoardLayer(w, hgt, dpr) {
       const img = resourceImages[h.resource];
       const iw = h.resource === 'desert' ? 160 : 140, ih = h.resource === 'desert' ? 134 : 140;
       if (img?.complete && img.naturalWidth) { g.globalAlpha = blocked ? .62 : 1; g.drawImage(img, -iw / 2, -149, iw, ih); g.globalAlpha = 1; }
-    }
-    const band = coastBandImages[h.resource] || coastBandImages.desert;
-    if (band?.complete && band.naturalWidth) {
-      for (const [dir, edge] of COAST.neighborEdges) {
-        if (occupied.has(`${h.q + dir[0]},${h.r + dir[1]}`)) continue;
-        g.save();
-        g.globalAlpha = blocked ? .68 : 1;
-        g.rotate((edge - 2) * Math.PI / 3);
-        g.drawImage(band, -TERRAIN_DRAW_WIDTH / 2, -TERRAIN_DRAW_HEIGHT / 2, TERRAIN_DRAW_WIDTH, TERRAIN_DRAW_HEIGHT);
-        g.restore();
-      }
     }
     g.restore();
   }
