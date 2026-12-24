@@ -32,7 +32,7 @@
   },
   "stripUsage": {
     "edge": "one copy per exposed edge, long axis along the edge, art top facing the sea, length 1.36L so each strip runs 0.18L past both vertices and neighbouring strips overlap across the shared corner before the union clip trims them",
-    "corner": "no separate corner patch: the two overlapping edge strips cover the clipped convex corner themselves; adding a patch duplicated the coast decoration at turns",
+    "corner": "no separate corner patch: adjacent edges share one union outline arc at each vertex, and every layer is clipped to that arc at its own band outer radius (wobble 0) so the corner width matches the straight edge",
     "union": "continuous island outline generated from map topology; modules never draw a per-tile full ring"
   },
   "source": "ui/海岸透明分层素材.png",

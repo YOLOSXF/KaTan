@@ -1844,15 +1844,9 @@ function getBoardLayer(w, hgt, dpr) {
     return p;
   };
   g.fillStyle = 'rgba(96,186,194,.20)'; g.fill(unionPath(bands.water[1], .05));
-  g.fillStyle = '#e6c084'; g.fill(unionPath(bands.sand[1], .02));
+  g.fillStyle = '#e6c084'; g.fill(unionPath(bands.sand[1], 0));
 
   if (stripsReady) {
-    // Clip every strip to the buffered union outline: straight edges keep
-    // their full band, while the overlapping strip ends are trimmed onto the
-    // natural rounded corner.
-    const coastClip = unionPath(bands.deep[1] + .02 * s, .03);
-    g.save();
-    g.clip(coastClip);
     const drawBand = (name, ex, ey, ux, uy, len, shrink, alpha, flip) => {
       const img = COAST_LAYERS[name];
       const rIn = bands[name][0] * shrink, rOut = bands[name][1] * shrink;
@@ -1870,14 +1864,20 @@ function getBoardLayer(w, hgt, dpr) {
     // (1.36L total), so neighbouring edges overlap across convex corners and
     // cover the full clipped corner radius without a separate patch.
     for (const [name, alpha] of [['deep', .42], ['water', 1], ['sand', 1], ['foam', .92]]) {
+      g.save();
+      // Each layer gets the same single rounded corner outline as a straight
+      // edge, at exactly its own outer band radius. This trims the miter where
+      // two overlapping straight strips meet instead of letting their union
+      // bulge past the band width.
+      g.clip(unionPath(bands[name][1], 0));
       for (const e of openEdges) {
         const ex = e.t.cx + (e.lx1 + e.lx2) / 2, ey = e.t.cy + (e.ly1 + e.ly2) / 2;
         const ux = e.lx2 - e.lx1, uy = e.ly2 - e.ly1;
         const ul = Math.hypot(ux, uy) || 1;
         drawBand(name, ex, ey, ux / ul, uy / ul, s * 1.36, 1, alpha, seeded(e, 3.1) > .5);
       }
+      g.restore();
     }
-    g.restore();
   }
 
   // Terrain art only: the coast stays outside the wooden tile borders.
