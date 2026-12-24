@@ -1,0 +1,44 @@
+{
+  "hexOrientation": "pointy-top",
+  "edgeDirectionStart": "upper-right",
+  "edgeDirectionOrder": "clockwise",
+  "neighborOffsets": {
+    "dir0": [1, -1],
+    "dir1": [1, 0],
+    "dir2": [0, 1],
+    "dir3": [-1, 1],
+    "dir4": [-1, 0],
+    "dir5": [0, -1]
+  },
+  "stripAnchor": "edge-midpoint",
+  "cornerAnchor": "shared-vertex-overlap",
+  "containsWoodBorder": false,
+  "useTerrainWoodBorder": true,
+  "renderCoastOutsideLand": true,
+  "layers": {
+    "deep": "water_bg.png",
+    "water": "shallow_water_layer.png",
+    "sand": "sand_layer.png",
+    "foam": "foam_layer.png"
+  },
+  "drawOrder": ["deep", "water", "sand", "foam"],
+  "bandLayout": {
+    "note": "radial ranges measured from the hex edge line in units of the hex side L; negative margins tuck under the wooden border",
+    "sand": [-0.05, 0.075],
+    "foam": [0.02, 0.115],
+    "water": [-0.01, 0.17],
+    "deep": [0.13, 0.25],
+    "outerExtent": 0.25
+  },
+  "stripUsage": {
+    "edge": "one copy per exposed edge, long axis along the edge, art top facing the sea, length 1.36L so each strip runs 0.18L past both vertices and neighbouring strips overlap across the shared corner before the union clip trims them",
+    "corner": "no separate corner patch: adjacent edges share one union outline arc at each vertex, and every layer is clipped to that arc at its own band outer radius (wobble 0) so the corner width matches the straight edge",
+    "union": "continuous island outline generated from map topology; modules never draw a per-tile full ring"
+  },
+  "source": "ui/海岸透明分层素材.png",
+  "referenceSheets": [
+    "ui/海岸边缘模块.png",
+    "ui/双边转角模块.png",
+    "ui/三边转角模块.png"
+  ]
+}

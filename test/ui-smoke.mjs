@@ -32,7 +32,9 @@ try{
   const call=(method,params={})=>new Promise((resolve,reject)=>{const id=++seq;callbacks.set(id,{resolve,reject});socket.send(JSON.stringify({id,method,params}));});
   const run=async expression=>{const r=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw new Error(r.exceptionDetails.exception?.description||r.exceptionDetails.text);return r.result?.value;};
   const until=async(expression,ms=10000)=>{for(let i=0;i<ms/60;i++){try{const v=await run(expression);if(v)return v;}catch{}await pause(60);}throw new Error('Timed out: '+expression);};
-  const screenshot=async name=>{await pause(140);const r=await call('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});fs.writeFileSync(path.join(output,name+'.png'),Buffer.from(r.data,'base64'));};
+  // optimizeForSpeed keeps artifact PNGs quick to produce on slow/headless CI and
+  // avoids the dice-return transition finishing while the screenshot is encoding.
+  const screenshot=async name=>{await pause(140);const r=await call('Page.captureScreenshot',{format:'png',captureBeyondViewport:false,optimizeForSpeed:true});fs.writeFileSync(path.join(output,name+'.png'),Buffer.from(r.data,'base64'));};
   const viewport=async(width,height,mobile=false)=>{await call('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile});await call('Emulation.setTouchEmulationEnabled',{enabled:mobile});await pause(180);};
   const click=async(x,y)=>{await call('Input.dispatchMouseEvent',{type:'mousePressed',x,y,button:'left',clickCount:1});await call('Input.dispatchMouseEvent',{type:'mouseReleased',x,y,button:'left',clickCount:1});};
   const touch=(type,touchPoints)=>call('Input.dispatchTouchEvent',{type,touchPoints});
@@ -43,6 +45,9 @@ try{
   assert.equal(await run("fetch('/assets/terrain/wood.webp').then(r=>r.headers.get('content-type'))"),'image/webp','terrain art is served with image/webp');
   await until("typeof oceanImage!=='undefined'&&oceanImage.complete&&oceanImage.naturalWidth===676&&oceanImage.naturalHeight===488");
   assert.equal(await run("fetch('/assets/terrain/ocean.webp').then(r=>r.headers.get('content-type'))"),'image/webp','ocean art is served with image/webp');
+  await until("typeof COAST_LAYERS!=='undefined'&&['deep','water','sand','foam'].every(n=>COAST_LAYERS[n].complete&&COAST_LAYERS[n].naturalWidth>1000&&COAST_LAYERS[n].naturalHeight>80)");
+  assert.equal(await run("fetch('/assets/coastline/layers/sand_layer.png').then(r=>r.headers.get('content-type'))"),'image/png','coast layer strips are served as PNG with alpha');
+  assert.equal(await run("fetch('/assets/coastline/config/coastline_config.json').then(r=>r.json()).then(c=>[c.hexOrientation,c.edgeDirectionStart,c.edgeDirectionOrder,c.useTerrainWoodBorder].join('|'))"),'pointy-top|upper-right|clockwise|true','coast config documents the shared direction system');
   await until("Object.entries(resourceImages).filter(([r])=>r!=='desert').every(([,i])=>i.complete&&i.naturalWidth===256&&i.naturalHeight===256)");
   assert.equal(await run("fetch('/assets/resources/wood.webp').then(r=>r.headers.get('content-type'))"),'image/webp','resource art is served with image/webp');
   await until("[...document.querySelectorAll('.art-hex img')].every(i=>i.complete&&i.naturalWidth===256&&i.src.includes('/assets/resources/'))");
@@ -91,6 +96,10 @@ try{
   await run("$('#startBtn').click()");
   await until("typeof S !== 'undefined' && S?.phase==='setup'");
   assert.equal(await run("oceanLayer?.ready===true"),true,'ocean background is painted from the watercolor layer');
+  await until("typeof boardLayer!=='undefined'&&boardLayer?.canvas?.width>0");
+  assert.equal(await run("(()=>{const l=boardLayer.canvas,p=l.getContext('2d').getImageData(Math.round(l.width/2),Math.round(l.height/2),1,1).data;return p[3]>240})()"),true,'board layer composes the shared baseplate and terrain');
+  assert.equal(await run("(()=>{drawBoard();const l=boardLayer.canvas;drawBoard();return boardLayer.canvas===l})()"),true,'board layer is reused while the view is stable');
+  assert.equal(await run("(()=>{const old=boardLayer,x=view.ox;view.ox=old.ox+old.padX*.5;drawBoard();const same=boardLayer===old;view.ox=x;drawBoard();return same})()"),true,'board layer reuses its pan buffer while the view stays inside it');
   await until("[...document.querySelectorAll('.resource-icon')].every(i=>i.complete&&i.naturalWidth===256&&i.src.includes('/assets/resources/'))");
   assert.ok(await run("document.querySelectorAll('.resource-icon').length>=10"),'hand, bank and trade use watercolor resource icons');
   assert.equal(await run("Number($('#playerCards').firstElementChild.dataset.playerIndex)"),await run('activePlayer()'),'setup actor is pinned first');
@@ -171,10 +180,14 @@ try{
   assert.equal(settle.phase,'settling');assert.equal(settle.view,'settling');assert.equal(settle.visible,true);
   assert.equal(settle.total,String(rolled.a+rolled.b),'center stage shows the authoritative total');
   assert.deepEqual(settle.faces,[rolled.a,rolled.b],'center stage shows the authoritative faces');
-  await pause(160);await screenshot('dice-settling-center');
+  // The returning window is only DICE_RETURN_MS long: verify the phase
+  // transition first (one batched evaluate), then screenshot, so a slow
+  // capture round-trip under machine load cannot swallow the window.
   await until("$('#diceView').dataset.phase==='returning'",10000);
-  assert.equal(await run("getComputedStyle($('#diceView')).opacity"),'0','header dice stay hidden while the card flies back');
-  assert.ok(await run("$('#diceStageCard').getAnimations().length>0"),'returning card uses a transform animation');
+  const flyback=await run("({opacity:getComputedStyle($('#diceView')).opacity,anims:$('#diceStageCard').getAnimations().length})");
+  assert.equal(flyback.opacity,'0','header dice stay hidden while the card flies back');
+  assert.ok(flyback.anims>0,'returning card uses a transform animation');
+  await screenshot('dice-returning-flyback');
   await until("$('#diceView').dataset.phase==='idle'",15000);
   assert.equal(await run("$('#diceStage').hidden"),true,'stage hides after returning');
   assert.equal(await run("getComputedStyle($('#diceView')).opacity"),'1','header dice becomes visible after returning');
@@ -318,7 +331,9 @@ try{
   const artPos=await run("(()=>{const r=document.querySelector('.dev-card-art').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
   await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:artPos.x,y:artPos.y});await pause(240);
   assert.equal(await run("getComputedStyle(document.querySelector('.dev-tooltip')).visibility"),'visible','hovering a development card reveals its explanation');
-  assert.ok(await run("parseFloat(getComputedStyle(document.querySelector('.dev-tooltip')).opacity)>.9"));
+  // The fade-in is a CSS transition; poll for the final opacity instead of a
+  // fixed sleep so machine load cannot race it.
+  await until("parseFloat(getComputedStyle(document.querySelector('.dev-tooltip')).opacity)>.9",4000);
   assert.ok(await run("$('.dev-tooltip').textContent.includes('移动强盗')"));
   await screenshot('development-hover-desktop');
   await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:5,y:5});await pause(240);
@@ -427,9 +442,11 @@ try{
     const state=serialize(game,game.players[0].id);if(mapSize==='small')smallHighlightState=state;
     assert.equal(state.map.hexes.length,count);assert.equal(state.map.ports.length,ports);
     await run(`S=${JSON.stringify(state)};pickMode=null;pendingBuild=null;render()`);
-    for(const [width,height,name] of [[1440,960,'desktop'],[390,844,'mobile']]) {
+    for(const [width,height,name] of [[1440,960,'desktop'],[390,844,'mobile'],[320,568,'mobile-320']]) {
       await viewport(width,height,width<600);await run('fitBoard();drawBoard()');
+      assert.equal(await run(`(()=>{const l=boardLayer?.canvas;if(!l||!l.width)return false;const g=l.getContext('2d'),padX=boardLayer.padX,padY=boardLayer.padY,kx=l.width/boardLayer.cw,ky=l.height/boardLayer.ch;return S.map.hexes.every(h=>{const [x,y]=W2S(h.x,h.y);return g.getImageData(Math.round((x+padX)*kx),Math.round((y+padY)*ky),1,1).data[3]===255})})()`),true,`${mapSize} board layer covers every tile center in ${name}`);
       assert.equal(await run('S.map.ports.every(p=>{const [x,y]=W2S(...portPosition(p)),r=view.scale*.3;return x-r>=0&&x+r<=cv.clientWidth&&y-r>=0&&y+r<=cv.clientHeight})'),true,`${mapSize} ports stay in ${name} viewport`);
+      if(name==='desktop')assert.equal(await run(`(()=>{const l=boardLayer?.canvas;if(!l||!l.width)return false;const g=l.getContext('2d'),padX=boardLayer.padX,padY=boardLayer.padY,kx=l.width/boardLayer.cw,ky=l.height/boardLayer.ch;return S.map.vertices.filter(v=>v.hexes.length===1).every(v=>{const h=S.map.hexes.find(h=>h.id===v.hexes[0]),dx=v.x-h.x,dy=v.y-h.y,dl=Math.hypot(dx,dy);const [x,y]=W2S(v.x+dx/dl*.225,v.y+dy/dl*.225);const ix=Math.round((x+padX-view.ox+boardLayer.ox)*kx),iy=Math.round((y+padY-view.oy+boardLayer.oy)*ky);return g.getImageData(ix,iy,1,1).data[3]>0})})()`),true,`${mapSize} overlapping coast strips cover every convex corner in desktop`);
       if(name==='desktop')terrainDrawMs[mapSize]=await run(`(()=>{const t=performance.now();for(let i=0;i<12;i++)drawBoard();return +((performance.now()-t)/12).toFixed(2)})()`);
       await screenshot(`map-${mapSize}-${name}`);
     }
@@ -620,7 +637,7 @@ try{
   await until("typeof S!=='undefined'&&S?.viewer===0");
   assert.equal(await run('myToken'),originalToken,'normal room link resumes the player seat');
   assert.deepEqual(errors,[],'browser runtime errors');
-  console.log(JSON.stringify({passed:true,canvasClicks,players:3,touchChecks:['setup-confirm','pinch-with-pan','single-finger-pan','tap-after-pinch','discard-cards','trade-stepper'],viewports:['1440×960','390×844','320×844','320×568','768×844','844×390'],featureChecks:['trade-inventory','unavailable-reasons','sidebar-eight-players','turn-card-sort-motion','dock-hover','ai-only-room','mixed-room-eight','per-seat-difficulty','role-switch-reload','lobby-watch','spectator-token-isolation','spectator-host-reload','dice-roll-center-return','dice-roll-dedup','dice-roll-cancel','dice-roll-reduced-motion','watercolor-terrain-art','watercolor-ocean-background','watercolor-resource-icons','watercolor-dev-cards','dev-card-hover-longpress','resource-gain-animation'],terrainDrawMs,screenshots:output,browserErrors:errors},null,2));
+  console.log(JSON.stringify({passed:true,canvasClicks,players:3,touchChecks:['setup-confirm','pinch-with-pan','single-finger-pan','tap-after-pinch','discard-cards','trade-stepper'],viewports:['1440×960','390×844','320×844','320×568','768×844','844×390'],featureChecks:['trade-inventory','unavailable-reasons','sidebar-eight-players','turn-card-sort-motion','dock-hover','ai-only-room','mixed-room-eight','per-seat-difficulty','role-switch-reload','lobby-watch','spectator-token-isolation','spectator-host-reload','dice-roll-center-return','dice-roll-dedup','dice-roll-cancel','dice-roll-reduced-motion','watercolor-terrain-art','watercolor-ocean-background','layered-island-coast','watercolor-resource-icons','watercolor-dev-cards','dev-card-hover-longpress','resource-gain-animation'],terrainDrawMs,screenshots:output,browserErrors:errors},null,2));
 } finally {
   socket?.terminate();chrome.kill();server.kill();
   await pause(200);try{fs.rmSync(profile,{recursive:true,force:true});}catch{}

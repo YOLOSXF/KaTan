@@ -1029,7 +1029,7 @@ for (const dock of [$('#handTray'), $('#actionbar')]) {
   const items = () => dock.querySelectorAll('.hand-card,.hand-dev,.abtn');
   const reset = () => items().forEach(item => { item.style.removeProperty('--dock-scale'); item.style.removeProperty('--dock-lift'); });
   dock.addEventListener('pointermove', e => {
-    if (e.pointerType !== 'mouse' || !matchMedia('(hover:hover) and (pointer:fine)').matches || matchMedia('(prefers-reduced-motion:reduce)').matches) return reset();
+    if (e.pointerType !== 'mouse' || matchMedia('(prefers-reduced-motion:reduce)').matches) return reset();
     items().forEach(item => {
       const box = item.getBoundingClientRect();
       const proximity = Math.max(0, 1 - Math.abs(e.clientX - box.x - box.width / 2) / 125);
@@ -1153,9 +1153,12 @@ function queueBuildPreview(btn) {
   const bar = $('#actionbar');
   if (!bar) return;
   for (const art of Object.values(BUILD_ART)) { const img = new Image(); img.src = art.card; }
-  const finePointer = () => matchMedia('(hover:hover) and (pointer:fine)').matches;
   bar.addEventListener('pointerover', e => {
-    if (e.pointerType !== 'mouse' || !finePointer()) return;
+    // A mouse pointer event is already an explicit hover intent. Do not also
+    // depend on the primary-pointer media query: hybrid/touch-first devices
+    // (and emulation that has switched back to desktop) can report hover:none
+    // even while a real mouse is attached.
+    if (e.pointerType !== 'mouse') return;
     const btn = e.target.closest?.('.build-btn');
     if (!btn || btn.contains(e.relatedTarget)) return;
     queueBuildPreview(btn);
@@ -1418,6 +1421,22 @@ document.addEventListener('pointermove', e => {
 document.addEventListener('pointerup', clearDevPress, { passive: true });
 document.addEventListener('pointercancel', clearDevPress, { passive: true });
 document.addEventListener('contextmenu', e => { if (e.target.closest?.('.dev-card-art')) e.preventDefault(); });
+// Keep mouse hover explanations working on hybrid/touch-first devices where the
+// primary-pointer media query reports hover:none even though a mouse is active.
+document.addEventListener('pointerover', e => {
+  if (e.pointerType !== 'mouse') return;
+  const art = e.target.closest?.('.dev-card-art');
+  const card = art?.closest('.dev-card');
+  if (!card) return;
+  closeDevCardTips(card);
+  card.classList.add('is-explaining');
+});
+document.addEventListener('pointerout', e => {
+  if (e.pointerType !== 'mouse') return;
+  const card = e.target.closest?.('.dev-card');
+  if (!card || card.contains(e.relatedTarget)) return;
+  if (!card.querySelector('.dev-card-art')?.matches(':focus-visible')) card.classList.remove('is-explaining');
+});
 
 window.openCards = () => {
   if (!S.cards || !me()) return;
@@ -1622,9 +1641,10 @@ const PAL = {
   ore: ['#536e8b', '#7895ad', '#b1c7d4'],
   desert: ['#b49776', '#cfb28a', '#ead5b4'],
 };
+let boardLayer = null;
 const resourceImages = Object.fromEntries([...RES, 'desert'].map(r => {
   const img = new Image();
-  img.onload = () => { if (S) drawBoard(); };
+  img.onload = () => { boardLayer = null; if (S) drawBoard(); };
   img.src = r === 'desert' ? '/assets/desert.svg' : `/assets/resources/${r}.webp`;
   return [r,img];
 }));
@@ -1632,7 +1652,7 @@ const TERRAIN_DRAW_WIDTH = Math.sqrt(3) * 198, TERRAIN_DRAW_HEIGHT = 198 * 2;
 const terrainImages = Object.fromEntries([...RES, 'desert'].map(r => {
   const img = new Image();
   img.decoding = 'async';
-  img.onload = () => { if (S) drawBoard(); };
+  img.onload = () => { boardLayer = null; if (S) drawBoard(); };
   img.src = `/assets/terrain/${r}.webp`;
   return [r, img];
 }));
@@ -1641,6 +1661,40 @@ let oceanLayer = null;
 oceanImage.decoding = 'async';
 oceanImage.onload = () => { oceanLayer = null; if (S) drawBoard(); };
 oceanImage.src = '/assets/terrain/ocean.webp';
+
+// Shoreline under the tiles: wooden borders stay the main tile divider. The
+// coast is painted from the transparent layer strips exported out of
+// ui/海岸透明分层素材.png (see docs/superpowers/specs/2026-12-24-coastline-module-system.md).
+// Each exposed hex edge receives one copy of every strip — anchored at the
+// edge midpoint, long axis along the edge, art top facing the sea. The strips
+// overlap well past the shared vertex (1.36L) so adjacent edges merge into one
+// continuous painted band around convex corners without a separate corner
+// patch, and the union clip trims their ends into a rounded corner.
+const COAST_LAYERS = {};
+for (const [name, file] of Object.entries({
+  deep: 'water_bg', water: 'shallow_water_layer', sand: 'sand_layer', foam: 'foam_layer',
+})) {
+  const img = new Image();
+  img.decoding = 'async';
+  img.onload = () => { boardLayer = null; if (S) drawBoard(); };
+  img.src = `/assets/coastline/layers/${file}.png`;
+  COAST_LAYERS[name] = img;
+}
+
+const COAST = {
+  seeds: { small: .8, medium: 1.9, large: 3.2, epic: 4.4, twin: 5.7 },
+  corners: [-90, -30, 30, 90, 150, 210].map(d => d * Math.PI / 180),
+  // Neighbor directions in axial order and the matching hex edge (0 = upper-right
+  // of the vertex sequence, 2 = lower-right).
+  neighborEdges: [[[1,0],1],[[1,-1],0],[[0,-1],5],[[-1,0],4],[[-1,1],3],[[0,1],2]],
+};
+(() => {
+  const p = COAST.corners.map(a => [Math.cos(a), Math.sin(a)]);
+  COAST.normals = p.map((a, i) => {
+    const b = p[(i + 1) % 6], dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
+    return [dy / len, -dx / len];
+  });
+})();
 
 function getOceanLayer(w, hgt, dpr) {
   const ready = !!(oceanImage.complete && oceanImage.naturalWidth);
@@ -1654,8 +1708,20 @@ function getOceanLayer(w, hgt, dpr) {
     const iw = oceanImage.naturalWidth, ih = oceanImage.naturalHeight;
     const scale = Math.max(w / iw, hgt / ih);
     const dw = iw * scale, dh = ih * scale;
+    g.save();
+    g.filter = 'saturate(.78) contrast(.85) brightness(1.05)';
     g.drawImage(oceanImage, (w - dw) / 2, (hgt - dh) / 2, dw, dh);
-    g.fillStyle = 'rgba(238,244,237,.58)';
+    g.restore();
+    // Soften the painted waves so the island leads; a light cool glaze and a
+    // gentle radial wash keep the sea calm without flattening its texture.
+    g.fillStyle = 'rgba(120,170,180,.06)';
+    g.fillRect(0, 0, w, hgt);
+    const vignette = g.createRadialGradient(w / 2, hgt / 2, Math.min(w, hgt) * .18, w / 2, hgt / 2, Math.max(w, hgt) * .78);
+    vignette.addColorStop(0, 'rgba(214,238,232,.16)');
+    vignette.addColorStop(.46, 'rgba(120,196,204,.05)');
+    vignette.addColorStop(.76, 'rgba(9,64,86,.045)');
+    vignette.addColorStop(1, 'rgba(6,48,70,.14)');
+    g.fillStyle = vignette;
     g.fillRect(0, 0, w, hgt);
   } else {
     const sea = g.createLinearGradient(0, 0, w, hgt);
@@ -1665,6 +1731,185 @@ function getOceanLayer(w, hgt, dpr) {
     for (let x=18; x<w; x+=26) for(let y=18; y<hgt; y+=26) { g.beginPath();g.arc(x,y,.8,0,Math.PI*2);g.fill(); }
   }
   oceanLayer = { w, h: hgt, dpr, ready, canvas: layer };
+  return layer;
+}
+
+// A tile buffered by `extra` pixels, sampled along its rounded sides and arcs
+// so the shoreline can be gently displaced without per-tile joints. Filling all
+// tile subpaths as one Path2D gives a seamless union for any 1/2/3-edge coast.
+function wavyShoreSubpath(path, cx, cy, radius, extra, wobble, hex, seed) {
+  let first = true;
+  const addPoint = (lx, ly) => {
+    const n = shoreNoise(hex.x + lx / radius, hex.y + ly / radius, seed);
+    const len = Math.hypot(lx, ly) || 1;
+    const x = cx + lx + lx / len * wobble * n;
+    const y = cy + ly + ly / len * wobble * n;
+    if (first) { path.moveTo(x, y); first = false; } else path.lineTo(x, y);
+  };
+  for (let i = 0; i < 6; i++) {
+    const prev = COAST.normals[(i + 5) % 6], next = COAST.normals[i];
+    const a0 = Math.atan2(prev[1], prev[0]);
+    let da = Math.atan2(next[1], next[0]) - a0;
+    if (da > Math.PI) da -= Math.PI * 2; else if (da < -Math.PI) da += Math.PI * 2;
+    const vx = Math.cos(COAST.corners[i]) * radius, vy = Math.sin(COAST.corners[i]) * radius;
+    for (let j = 0; j <= 6; j++) {
+      const a = a0 + da * j / 6;
+      addPoint(vx + Math.cos(a) * extra, vy + Math.sin(a) * extra);
+    }
+    const nvx = Math.cos(COAST.corners[(i + 1) % 6]) * radius;
+    const nvy = Math.sin(COAST.corners[(i + 1) % 6]) * radius;
+    for (let k = 1; k < 4; k++) {
+      const t = k / 4;
+      addPoint(vx + (nvx - vx) * t + next[0] * extra,
+        vy + (nvy - vy) * t + next[1] * extra);
+    }
+  }
+  path.closePath();
+}
+
+function shoreNoise(x, y, seed) {
+  return .47 * Math.sin(x * 2.05 + y * .55 + seed * 1.6)
+    + .26 * Math.sin(y * 2.55 - x * .45 + seed)
+    + .15 * Math.sin((x + y) * 4.2 - seed * 1.3)
+    + .08 * Math.sin((x - y) * 6.6 + seed * .8)
+    + .04 * Math.sin((x * 1.7 - y) * 9.4 + seed * 2.2);
+}
+
+// Radial layout of the painted strips, measured off the coastline module
+// sheets: a thin gold beach, ragged foam lace at its seaward rim, the painted
+// turquoise band and a deep outer edge that feathers into the sea. Distances
+// run from the hex edge line seawards; negative margins tuck under the wooden
+// border so the terrain art covers them. Ratios mirror coastline_config.json.
+function shoreBands(s) {
+  return {
+    deep: [.13 * s, .25 * s],
+    water: [-.01 * s, .17 * s],
+    sand: [-.05 * s, .075 * s],
+    foam: [.02 * s, .115 * s],
+    outer: Math.max(.25 * s, 3),
+  };
+}
+
+// The layered shoreline and terrain art are composed into one view-sized
+// layer. Per-frame drawing is then just the ocean plus this layer; numbers,
+// highlights, ports and pieces are drawn above it as before.
+function getBoardLayer(w, hgt, dpr) {
+  const key = [S.id || '', S.map.hexes.length, S.map.robber, view.scale, w, hgt, dpr].join('|');
+  const padX = Math.ceil(w * .22), padY = Math.ceil(hgt * .22);
+  if (boardLayer && boardLayer.key === key && boardLayer.padX === padX && boardLayer.padY === padY
+    && Math.abs(view.ox - boardLayer.ox) <= padX && Math.abs(view.oy - boardLayer.oy) <= padY) return boardLayer.canvas;
+  const cw = w + padX * 2, ch = hgt + padY * 2;
+  const layer = document.createElement('canvas');
+  layer.width = Math.max(1, Math.round(cw * dpr));
+  layer.height = Math.max(1, Math.round(ch * dpr));
+  const g = layer.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const s = view.scale, k = s / 202;
+  const seed = COAST.seeds[S.settings?.mapSize] ?? (S.map.hexes.length * .173);
+  const bands = shoreBands(s);
+  const shore = S.map.hexes.map(h => {
+    const [sx, sy] = W2S(h.x, h.y);
+    return { h, cx: sx + padX, cy: sy + padY };
+  });
+  const occupied = new Set(S.map.hexes.map(h => `${h.q},${h.r}`));
+  const openEdges = [];
+  for (const t of shore) {
+    const h = t.h;
+    for (const [dir, edge] of COAST.neighborEdges) {
+      if (occupied.has(`${h.q + dir[0]},${h.r + dir[1]}`)) continue;
+      const c1 = COAST.corners[edge], c2 = COAST.corners[(edge + 1) % 6], nrm = COAST.normals[edge];
+      openEdges.push({
+        t, edge, nrm,
+        lx1: Math.cos(c1) * s, ly1: Math.sin(c1) * s,
+        lx2: Math.cos(c2) * s, ly2: Math.sin(c2) * s,
+        phase: seed + h.x * .13 + h.y * .17 + edge * .31,
+      });
+    }
+  }
+  const seeded = (e, salt) => {
+    const v = Math.sin((e.t.h.x * 17.3 + e.t.h.y * 31.7 + e.edge * 7.13
+      + salt * 13.17 + seed * 41.9) * 12.9898) * 43758.5453;
+    return v - Math.floor(v);
+  };
+  const stripsReady = ['deep', 'water', 'sand', 'foam']
+    .every(n => COAST_LAYERS[n].complete && COAST_LAYERS[n].naturalWidth);
+
+  // A faint union wash seats the painted strips on continuous colour even
+  // while assets stream in: a gold rim under the beach, a soft turquoise
+  // glow under the water. Both are buffered unions of every tile, so they
+  // follow the island outline exactly and vanish under inland borders.
+  const unionPath = (radius, wobble) => {
+    const p = new Path2D();
+    for (const t of shore) wavyShoreSubpath(p, t.cx, t.cy, s, radius, wobble * s, t.h, seed);
+    return p;
+  };
+  g.fillStyle = 'rgba(96,186,194,.20)'; g.fill(unionPath(bands.water[1], .05));
+  g.fillStyle = '#e6c084'; g.fill(unionPath(bands.sand[1], 0));
+
+  if (stripsReady) {
+    const drawBand = (name, ex, ey, ux, uy, len, shrink, alpha, flip) => {
+      const img = COAST_LAYERS[name];
+      const rIn = bands[name][0] * shrink, rOut = bands[name][1] * shrink;
+      g.save();
+      g.globalAlpha = alpha;
+      g.translate(ex, ey);
+      g.rotate(Math.atan2(uy, ux));
+      if (flip) g.scale(-1, 1);
+      g.drawImage(img, 0, 0, img.naturalWidth, img.naturalHeight, -len / 2, -rOut, len, rOut - rIn);
+      g.restore();
+    };
+    // Outside-in passes keep every layer's stacking identical along the whole
+    // outline: deep water, turquoise band, gold beach, then foam lace on top
+    // of the sand/water seam. Each strip runs 0.18L past both of its vertices
+    // (1.36L total), so neighbouring edges overlap across convex corners and
+    // cover the full clipped corner radius without a separate patch.
+    for (const [name, alpha] of [['deep', .42], ['water', 1], ['sand', 1], ['foam', .92]]) {
+      g.save();
+      // Each layer gets the same single rounded corner outline as a straight
+      // edge, at exactly its own outer band radius. This trims the miter where
+      // two overlapping straight strips meet instead of letting their union
+      // bulge past the band width.
+      g.clip(unionPath(bands[name][1], 0));
+      for (const e of openEdges) {
+        const ex = e.t.cx + (e.lx1 + e.lx2) / 2, ey = e.t.cy + (e.ly1 + e.ly2) / 2;
+        const ux = e.lx2 - e.lx1, uy = e.ly2 - e.ly1;
+        const ul = Math.hypot(ux, uy) || 1;
+        drawBand(name, ex, ey, ux / ul, uy / ul, s * 1.36, 1, alpha, seeded(e, 3.1) > .5);
+      }
+      g.restore();
+    }
+  }
+
+  // Terrain art only: the coast stays outside the wooden tile borders.
+  for (const h of S.map.hexes) {
+    const [sx, sy] = W2S(h.x, h.y);
+    const cx = sx + padX, cy = sy + padY;
+    const blocked = h.id === S.map.robber;
+    const pal = PAL[h.resource] || PAL.desert;
+    const terrain = terrainImages[h.resource] || terrainImages.desert;
+    g.save();
+    g.translate(cx, cy); g.scale(k, k);
+    if (terrain?.complete && terrain.naturalWidth) {
+      g.save();
+      g.shadowColor = 'rgba(72,49,23,.22)'; g.shadowBlur = 9; g.shadowOffsetY = 3;
+      g.globalAlpha = blocked ? .68 : 1;
+      g.drawImage(terrain, -TERRAIN_DRAW_WIDTH / 2, -TERRAIN_DRAW_HEIGHT / 2, TERRAIN_DRAW_WIDTH, TERRAIN_DRAW_HEIGHT);
+      g.restore();
+    } else {
+      g.shadowColor = 'rgba(72,49,23,.18)'; g.shadowBlur = 10; g.shadowOffsetY = 3;
+      g.fillStyle = '#f6f2df'; g.fill(hexP(198));
+      g.shadowBlur = 0; g.shadowOffsetY = 0;
+      g.fillStyle = pal[0]; g.fill(hexP(187));
+      const grad = g.createLinearGradient(-100, -160, 140, 140);
+      grad.addColorStop(0, pal[2]); grad.addColorStop(1, pal[1]); g.fillStyle = grad; g.fill(hexP(181));
+      g.strokeStyle = '#ffffff45'; g.lineWidth = 2; g.stroke(hexP(176));
+      const img = resourceImages[h.resource];
+      const iw = h.resource === 'desert' ? 160 : 140, ih = h.resource === 'desert' ? 134 : 140;
+      if (img?.complete && img.naturalWidth) { g.globalAlpha = blocked ? .62 : 1; g.drawImage(img, -iw / 2, -149, iw, ih); g.globalAlpha = 1; }
+    }
+    g.restore();
+  }
+  boardLayer = { key, canvas: layer, ox: view.ox, oy: view.oy, padX, padY, cw, ch, dpr };
   return layer;
 }
 
@@ -1719,7 +1964,15 @@ function fitBoard() {
   const xs=points.map(p=>p[0]),ys=points.map(p=>p[1]);
   const minX=Math.min(...xs),maxX=Math.max(...xs),minY=Math.min(...ys),maxY=Math.max(...ys);
   const landscape=w>h*1.8&&h<400,top=landscape?43:w<620?87:57,bottom=landscape?49:w<620?77:67;
-  const scale=Math.max(1,Math.min((w-30)/(maxX-minX),(h-top-bottom)/(maxY-minY)));
+  let scale=Math.max(1,Math.min((w-30)/(maxX-minX),(h-top-bottom)/(maxY-minY)));
+  // The base fit already leaves ~15px of breathing room. Only reserve extra
+  // room when the layered coast is wider than that, so small screens do not pay
+  // for a slightly bigger shore by shrinking the whole board. The radii have
+  // pixel floors, hence a couple of short fixed-point passes.
+  for(let i=0;i<4;i++){
+    const extra=Math.max(0,shoreBands(scale).outer-15)/scale;
+    scale=Math.max(1,Math.min((w-30)/(maxX-minX+extra*2),(h-top-bottom)/(maxY-minY+extra*2)));
+  }
   fitScale=scale;view={scale,ox:w/2-(minX+maxX)/2*scale,oy:top+(h-top-bottom)/2-(minY+maxY)/2*scale};
   boardSize={w,h};
 }
@@ -1778,6 +2031,8 @@ function drawBoard() {
   if (needResizeFit) { fitBoard(); needResizeFit = false; }
   else preserveBoardViewOnResize();
   ctx.drawImage(getOceanLayer(w, hgt, dpr), 0, 0, w, hgt);
+  getBoardLayer(w, hgt, Math.min(dpr, 1.5));
+  ctx.drawImage(boardLayer.canvas, -boardLayer.padX + view.ox - boardLayer.ox, -boardLayer.padY + view.oy - boardLayer.oy, boardLayer.cw, boardLayer.ch);
   const s = view.scale, k = s / 202, T = targets();
   const pulse = matchMedia('(prefers-reduced-motion: reduce)').matches ? .7 : .65 + .35 * Math.sin(Date.now()/380);
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -1785,26 +2040,6 @@ function drawBoard() {
     const [cx, cy] = W2S(h.x, h.y);
     ctx.save(); ctx.translate(cx, cy); ctx.scale(k, k);
     const blocked = h.id === S.map.robber;
-    const pal = PAL[h.resource] || PAL.desert;
-    const terrain = terrainImages[h.resource] || terrainImages.desert;
-    if (terrain?.complete && terrain.naturalWidth) {
-      ctx.save();
-      ctx.shadowColor = 'rgba(35,61,44,.24)'; ctx.shadowBlur = 16; ctx.shadowOffsetY = 7;
-      ctx.globalAlpha = blocked ? .68 : 1;
-      ctx.drawImage(terrain, -TERRAIN_DRAW_WIDTH / 2, -TERRAIN_DRAW_HEIGHT / 2, TERRAIN_DRAW_WIDTH, TERRAIN_DRAW_HEIGHT);
-      ctx.restore();
-    } else {
-      ctx.shadowColor = 'rgba(41,79,61,.19)'; ctx.shadowBlur = 18; ctx.shadowOffsetY = 8;
-      ctx.fillStyle = '#f6f2df'; ctx.fill(hexP(198));
-      ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
-      ctx.fillStyle = pal[0]; ctx.fill(hexP(187));
-      const g = ctx.createLinearGradient(-100,-160,140,140);
-      g.addColorStop(0,pal[2]); g.addColorStop(1,pal[1]); ctx.fillStyle=g;ctx.fill(hexP(181));
-      ctx.strokeStyle = '#ffffff45'; ctx.lineWidth=2; ctx.stroke(hexP(176));
-      const img=resourceImages[h.resource];
-      const iw = h.resource === 'desert' ? 160 : 140, ih = h.resource === 'desert' ? 134 : 140;
-      if (img?.complete && img.naturalWidth) { ctx.globalAlpha=blocked?.62:1;ctx.drawImage(img,-iw/2,-149,iw,ih);ctx.globalAlpha=1; }
-    }
     if (S.dice && S.rolled && h.number === S.dice.a + S.dice.b && !blocked) {
       ctx.save();
       ctx.fillStyle = 'rgba(255,227,126,.12)'; ctx.fill(hexP(186));
