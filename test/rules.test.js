@@ -125,6 +125,68 @@ test('两种超大地图完整连通、港口不重叠且双岛可经中央地�
   }
 });
 
+test('数字摆放：相同数字与 6/8 强制不相邻，沙漠无数字，软约束优于随机基线', () => {
+  const isHigh = (n) => n === 6 || n === 8;
+  const HOT = new Set([5, 6, 8, 9]);
+  const lowPair = (a, b) => (a === 2 && b === 12) || (a === 12 && b === 2);
+  const hexDist = (a, b) => Math.max(Math.abs(a.q - b.q), Math.abs(a.r - b.r), Math.abs((a.q + a.r) - (b.q + b.r)));
+  const ri = (n) => Math.floor(Math.random() * n);
+  const caps = { small: 1, medium: 2, large: 3, epic: 6, twin: 12 }; // 同资源 6/8 距离≤2 对数 / 图
+  for (const size of ['small', 'medium', 'large', 'epic', 'twin']) {
+    let cur = { hot: 0, low: 0, res: 0 }, nullBase = { hot: 0, low: 0, res: 0 }, maps = 0;
+    for (let run = 0; run < 25; run++) {
+      const map = generateMap(size);
+      const land = map.hexes.filter(h => h.resource !== 'desert');
+      assert.ok(land.length < map.hexes.length, `${size} 应存在无数字沙漠`);
+      for (const h of map.hexes) {
+        if (h.resource === 'desert') assert.ok(h.number == null, `${size} 沙漠不得有数字`);
+        else assert.ok(Number.isInteger(h.number) && h.number >= 2 && h.number <= 12, `${size} 陆地数字非法`);
+      }
+      const lIdx = new Map(land.map((h, i) => [h.id, i]));
+      const nbrs = land.map(h => map.neighborsOf(h).map(n => lIdx.get(n.id)).filter(k => k !== undefined));
+      const closeSameRes = [];
+      for (let i = 0; i < land.length; i++) for (let j = i + 1; j < land.length; j++)
+        if (land[i].resource === land[j].resource && hexDist(land[i], land[j]) <= 2) closeSameRes.push([i, j]);
+      const stat = (nums) => {
+        let hot = 0, low = 0, res = 0;
+        for (let i = 0; i < nums.length; i++) for (const k of nbrs[i]) {
+          if (k <= i) continue;
+          if (isHigh(nums[i]) && isHigh(nums[k])) assert.fail(`${size} 出现 6/8 相邻（含同名）`);
+          if (HOT.has(nums[i]) && HOT.has(nums[k])) hot++;
+          if (lowPair(nums[i], nums[k])) low++;
+        }
+        for (const [i, j] of closeSameRes) if (isHigh(nums[i]) && isHigh(nums[j])) res++;
+        return { hot, low, res };
+      };
+      const got = stat(land.map(h => h.number));
+      for (let i = 0; i < land.length; i++) for (const k of nbrs[i])
+        if (k > i) assert.notEqual(land[i].number, land[k].number, `${size} 出现相同数字相邻`);
+      cur.hot += got.hot; cur.low += got.low; cur.res += got.res;
+      assert.ok(got.res <= caps[size], `${size} 同资源高概率数字过近：${got.res} > ${caps[size]}`);
+      // 零模型：同一张图把数字随机重排 5 次的均值，作为软约束基线
+      const base = land.map(h => h.number);
+      for (let t = 0; t < 5; t++) {
+        const a = base.slice();
+        for (let i = a.length - 1; i > 0; i--) { const j = ri(i + 1); [a[i], a[j]] = [a[j], a[i]]; }
+        const s = { hot: 0, low: 0, res: 0 };
+        for (let i = 0; i < a.length; i++) for (const k of nbrs[i]) {
+          if (k <= i) continue;
+          if (HOT.has(a[i]) && HOT.has(a[k])) s.hot++;
+          if (lowPair(a[i], a[k])) s.low++;
+        }
+        for (const [i, j] of closeSameRes) if (isHigh(a[i]) && isHigh(a[j])) s.res++;
+        nullBase.hot += s.hot; nullBase.low += s.low; nullBase.res += s.res;
+      }
+      maps++;
+    }
+    const avgHot = cur.hot / maps, avgLow = cur.low / maps, avgRes = cur.res / maps;
+    const baseHot = nullBase.hot / maps / 5, baseLow = nullBase.low / maps / 5, baseRes = nullBase.res / maps / 5;
+    assert.ok(avgHot <= baseHot * 0.8, `${size} 热点数字聚集未优于随机基线（${avgHot.toFixed(2)} vs ${baseHot.toFixed(2)}）`);
+    assert.ok(avgLow <= baseLow * 0.5 + 1, `${size} 2/12 相邻未优于随机基线（${avgLow.toFixed(2)} vs ${baseLow.toFixed(2)}）`);
+    assert.ok(avgRes <= baseRes * 0.6 + 1, `${size} 同资源高概率数字未优于随机基线（${avgRes.toFixed(2)} vs ${baseRes.toFixed(2)}）`);
+  }
+});
+
 test('发展卡本回合限打一张，摸到的卡对其他玩家隐藏', () => {
   const g = game(2); setup(g);
   const p = g.players[0]; g.rolled = true;
