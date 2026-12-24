@@ -180,10 +180,14 @@ try{
   assert.equal(settle.phase,'settling');assert.equal(settle.view,'settling');assert.equal(settle.visible,true);
   assert.equal(settle.total,String(rolled.a+rolled.b),'center stage shows the authoritative total');
   assert.deepEqual(settle.faces,[rolled.a,rolled.b],'center stage shows the authoritative faces');
-  await pause(160);await screenshot('dice-settling-center');
+  // The returning window is only DICE_RETURN_MS long: verify the phase
+  // transition first (one batched evaluate), then screenshot, so a slow
+  // capture round-trip under machine load cannot swallow the window.
   await until("$('#diceView').dataset.phase==='returning'",10000);
-  assert.equal(await run("getComputedStyle($('#diceView')).opacity"),'0','header dice stay hidden while the card flies back');
-  assert.ok(await run("$('#diceStageCard').getAnimations().length>0"),'returning card uses a transform animation');
+  const flyback=await run("({opacity:getComputedStyle($('#diceView')).opacity,anims:$('#diceStageCard').getAnimations().length})");
+  assert.equal(flyback.opacity,'0','header dice stay hidden while the card flies back');
+  assert.ok(flyback.anims>0,'returning card uses a transform animation');
+  await screenshot('dice-returning-flyback');
   await until("$('#diceView').dataset.phase==='idle'",15000);
   assert.equal(await run("$('#diceStage').hidden"),true,'stage hides after returning');
   assert.equal(await run("getComputedStyle($('#diceView')).opacity"),'1','header dice becomes visible after returning');
@@ -327,7 +331,9 @@ try{
   const artPos=await run("(()=>{const r=document.querySelector('.dev-card-art').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
   await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:artPos.x,y:artPos.y});await pause(240);
   assert.equal(await run("getComputedStyle(document.querySelector('.dev-tooltip')).visibility"),'visible','hovering a development card reveals its explanation');
-  assert.ok(await run("parseFloat(getComputedStyle(document.querySelector('.dev-tooltip')).opacity)>.9"));
+  // The fade-in is a CSS transition; poll for the final opacity instead of a
+  // fixed sleep so machine load cannot race it.
+  await until("parseFloat(getComputedStyle(document.querySelector('.dev-tooltip')).opacity)>.9",4000);
   assert.ok(await run("$('.dev-tooltip').textContent.includes('移动强盗')"));
   await screenshot('development-hover-desktop');
   await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:5,y:5});await pause(240);
