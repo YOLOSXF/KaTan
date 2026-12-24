@@ -1666,9 +1666,10 @@ oceanImage.src = '/assets/terrain/ocean.webp';
 // coast is painted from the transparent layer strips exported out of
 // ui/海岸透明分层素材.png (see docs/superpowers/specs/2026-12-24-coastline-module-system.md).
 // Each exposed hex edge receives one copy of every strip — anchored at the
-// edge midpoint, long axis along the edge, art top facing the sea — and every
-// convex corner gets a shorter patch along the bisector, so 1/2/3-edge coasts
-// merge into one continuous painted band without a second wood border.
+// edge midpoint, long axis along the edge, art top facing the sea. The strips
+// overlap well past the shared vertex (1.36L) so adjacent edges merge into one
+// continuous painted band around convex corners without a separate corner
+// patch, and the union clip trims their ends into a rounded corner.
 const COAST_LAYERS = {};
 for (const [name, file] of Object.entries({
   deep: 'water_bg', water: 'shallow_water_layer', sand: 'sand_layer', foam: 'foam_layer',
@@ -1812,7 +1813,6 @@ function getBoardLayer(w, hgt, dpr) {
   });
   const occupied = new Set(S.map.hexes.map(h => `${h.q},${h.r}`));
   const openEdges = [];
-  const openSet = new Set();
   for (const t of shore) {
     const h = t.h;
     for (const [dir, edge] of COAST.neighborEdges) {
@@ -1824,7 +1824,6 @@ function getBoardLayer(w, hgt, dpr) {
         lx2: Math.cos(c2) * s, ly2: Math.sin(c2) * s,
         phase: seed + h.x * .13 + h.y * .17 + edge * .31,
       });
-      openSet.add(`${h.q},${h.r}:${edge}`);
     }
   }
   const seeded = (e, salt) => {
@@ -1832,24 +1831,6 @@ function getBoardLayer(w, hgt, dpr) {
       + salt * 13.17 + seed * 41.9) * 12.9898) * 43758.5453;
     return v - Math.floor(v);
   };
-  // Convex corners: two open edges of one tile meeting at a vertex. A shorter
-  // strip patch along the bisector keeps the band wrapped around the point.
-  const cornerPatches = [];
-  for (const t of shore) {
-    for (let k = 0; k < 6; k++) {
-      if (!openSet.has(`${t.h.q},${t.h.r}:${(k + 5) % 6}`)) continue;
-      if (!openSet.has(`${t.h.q},${t.h.r}:${k}`)) continue;
-      const nA = COAST.normals[(k + 5) % 6], nB = COAST.normals[k];
-      let bx = nA[0] + nB[0], by = nA[1] + nB[1];
-      const bl = Math.hypot(bx, by) || 1; bx /= bl; by /= bl;
-      cornerPatches.push({
-        t, edge: k,
-        x: t.cx + Math.cos(COAST.corners[k]) * s,
-        y: t.cy + Math.sin(COAST.corners[k]) * s,
-        ux: -by, uy: bx,
-      });
-    }
-  }
   const stripsReady = ['deep', 'water', 'sand', 'foam']
     .every(n => COAST_LAYERS[n].complete && COAST_LAYERS[n].naturalWidth);
 
@@ -1867,8 +1848,8 @@ function getBoardLayer(w, hgt, dpr) {
 
   if (stripsReady) {
     // Clip every strip to the buffered union outline: straight edges keep
-    // their full band, while strip ends and corner patches that would poke
-    // past a convex vertex are trimmed onto the natural rounded corner.
+    // their full band, while the overlapping strip ends are trimmed onto the
+    // natural rounded corner.
     const coastClip = unionPath(bands.deep[1] + .02 * s, .03);
     g.save();
     g.clip(coastClip);
@@ -1885,16 +1866,16 @@ function getBoardLayer(w, hgt, dpr) {
     };
     // Outside-in passes keep every layer's stacking identical along the whole
     // outline: deep water, turquoise band, gold beach, then foam lace on top
-    // of the sand/water seam. Strips run slightly past the vertices so
-    // neighbouring edges overlap into one continuous stroke.
+    // of the sand/water seam. Each strip runs 0.18L past both of its vertices
+    // (1.36L total), so neighbouring edges overlap across convex corners and
+    // cover the full clipped corner radius without a separate patch.
     for (const [name, alpha] of [['deep', .42], ['water', 1], ['sand', 1], ['foam', .92]]) {
       for (const e of openEdges) {
         const ex = e.t.cx + (e.lx1 + e.lx2) / 2, ey = e.t.cy + (e.ly1 + e.ly2) / 2;
         const ux = e.lx2 - e.lx1, uy = e.ly2 - e.ly1;
         const ul = Math.hypot(ux, uy) || 1;
-        drawBand(name, ex, ey, ux / ul, uy / ul, s * 1.18, 1, alpha, seeded(e, 3.1) > .5);
+        drawBand(name, ex, ey, ux / ul, uy / ul, s * 1.36, 1, alpha, seeded(e, 3.1) > .5);
       }
-      for (const c of cornerPatches) drawBand(name, c.x, c.y, c.ux, c.uy, s * .62, .92, alpha, seeded(c, 7.7) > .5);
     }
     g.restore();
   }

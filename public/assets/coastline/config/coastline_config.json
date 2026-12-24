@@ -11,7 +11,7 @@
     "dir5": [0, -1]
   },
   "stripAnchor": "edge-midpoint",
-  "cornerAnchor": "shared-vertex-bisector",
+  "cornerAnchor": "shared-vertex-overlap",
   "containsWoodBorder": false,
   "useTerrainWoodBorder": true,
   "renderCoastOutsideLand": true,
@@ -31,8 +31,8 @@
     "outerExtent": 0.25
   },
   "stripUsage": {
-    "edge": "one copy per exposed edge, long axis along the edge, art top facing the sea, length 1.18L so neighbours overlap past the vertex",
-    "corner": "one shorter patch (0.95L, 0.92 scale) along the bisector of every convex vertex with two open edges",
+    "edge": "one copy per exposed edge, long axis along the edge, art top facing the sea, length 1.36L so each strip runs 0.18L past both vertices and neighbouring strips overlap across the shared corner before the union clip trims them",
+    "corner": "no separate corner patch: the two overlapping edge strips cover the clipped convex corner themselves; adding a patch duplicated the coast decoration at turns",
     "union": "continuous island outline generated from map topology; modules never draw a per-tile full ring"
   },
   "source": "ui/海岸透明分层素材.png",
