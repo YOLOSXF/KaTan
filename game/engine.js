@@ -66,33 +66,149 @@ export function generateMap(sizeKey) {
   for (let i = 0; i < deserts; i++) resList.push('desert');
   const rs = shuffle(resList); hexes.forEach((h, i) => h.resource = rs[i]);
 
-  // 数字棋子：6/8 互不相邻、2/12 互不相邻
+  // 数字棋子：强制约束——任意相同数字不相邻、6 与 8 不相邻、沙漠与海洋无数字；
+  // 软约束——2 与 12 尽量不相邻、5/6/8/9 尽量均匀、同资源高概率数字尽量分散。
+  // 通过重摇带代价的贪心并对合法解打分取最优来逼近；重摇有时间上限，
+  // 极端情况下逐级放宽：先带 2/12 互斥的贪心，再仅保相同数字/6-8 互斥，
+  // 仍未果则模拟退火修复 + 软退火抛光，最后才退化为无约束随机兜底。
   const STD = [2, 3, 3, 4, 4, 5, 5, 6, 6, 8, 8, 9, 9, 10, 10, 11, 11, 12];
   const landHexes = hexes.filter(h => h.resource !== 'desert');
   let tokens = [];
   while (tokens.length < landHexes.length) tokens = tokens.concat(STD);
-  tokens = shuffle(tokens.slice(0, landHexes.length));
+  tokens = tokens.slice(0, landHexes.length);
   const isHigh = (n) => n === 6 || n === 8;
   const isLow = (n) => n === 2 || n === 12;
-  let numPlaced = false;
-  for (let t = 0; t < 500 && !numPlaced; t++) {
-    const ts = shuffle(tokens); const map = new Map();
-    numPlaced = true;
-    for (let i = 0; i < landHexes.length; i++) {
-      const h = landHexes[i];
-      let done = false;
+  const HOT = new Set([5, 6, 8, 9]);
+  const hardBad = (level) => (a, b) => a === b || (isHigh(a) && isHigh(b)) || (level === 0 && isLow(a) && isLow(b));
+  const edgeSoft = (a, b) => ((a === 2 && b === 12) || (a === 12 && b === 2)) ? 10
+    : (HOT.has(a) && HOT.has(b)) ? 1 : 0;
+  const hexDist = (a, b) => Math.max(Math.abs(a.q - b.q), Math.abs(a.r - b.r), Math.abs((a.q + a.r) - (b.q + b.r)));
+  const lIdx = new Map(landHexes.map((h, i) => [h.id, i]));
+  const nbrs = landHexes.map((h) => neighborsOf(h).map((n) => lIdx.get(n.id)).filter((k) => k !== undefined));
+  const closePairs = [];
+  for (let i = 0; i < landHexes.length; i++) for (let j = i + 1; j < landHexes.length; j++)
+    if (landHexes[i].resource === landHexes[j].resource && hexDist(landHexes[i], landHexes[j]) <= 2) closePairs.push([i, j]);
+  const scorePlacement = (p) => {
+    let score = 0;
+    for (let i = 0; i < p.length; i++)
+      for (const k of nbrs[i]) if (k > i && p[k] !== null) score += edgeSoft(p[i], p[k]);
+    for (const [i, j] of closePairs) if (isHigh(p[i]) && isHigh(p[j])) score += 3;
+    return score;
+  };
+  const greedyOnce = (badFn) => { // 一次随机贪心；成功返回放置快照，失败返回 null
+    const ts = shuffle(tokens);
+    const p = new Array(ts.length).fill(null);
+    for (let i = 0; i < ts.length; i++) {
+      let bk = -1, bc = Infinity;
       for (let j = i; j < ts.length; j++) {
-        const bad = neighborsOf(h).some(n => {
-          const m = map.get(n.id); if (m == null) return false;
-          return (isHigh(ts[j]) && isHigh(m)) || (isLow(ts[j]) && isLow(m));
-        });
-        if (!bad) { map.set(h.id, ts[j]); [ts[i], ts[j]] = [ts[j], ts[i]]; done = true; break; }
+        let bad = false, cost = 0;
+        for (const k of nbrs[i]) {
+          const m = p[k]; if (m === null) continue;
+          if (badFn(ts[j], m)) { bad = true; break; }
+          cost += edgeSoft(ts[j], m);
+        }
+        if (!bad && cost < bc) { bc = cost; bk = j; }
       }
-      if (!done) { numPlaced = false; break; }
+      if (bk < 0) return null;
+      p[i] = ts[bk]; [ts[i], ts[bk]] = [ts[bk], ts[i]];
     }
-    if (numPlaced) landHexes.forEach((h, i) => h.number = map.get(h.id));
+    return p;
+  };
+  let best = null;
+  const refine = (badFn, okCap, tryCap, msCap) => { // 重摇取最优；找到第一个合法解后在预算内继续优化软约束
+    let ok = 0; const t0 = Date.now();
+    for (let t = 0; t < tryCap && ok < okCap; t++) {
+      if (t > 0 && t % 4 === 0 && Date.now() - t0 > msCap) break;
+      const p = greedyOnce(badFn);
+      if (!p) continue;
+      ok++;
+      const score = scorePlacement(p);
+      if (!best || score < best.score) best = { placement: p, score };
+      if (score === 0 || Date.now() - t0 > msCap) break;
+    }
+    return ok > 0;
+  };
+  const annealRepair = () => { // 超大图贪心难有合法解时，模拟退火直接优化总代价（硬冲突权重远高于软约束）
+    const badFn = hardBad(1);
+    const edgeCost = (x, y) => badFn(x, y) ? 1000 : edgeSoft(x, y);
+    const localE = (arr, u, v) => {
+      let e = 0;
+      for (const k of nbrs[u]) e += edgeCost(arr[u], arr[k]);
+      for (const k of nbrs[v]) if (k !== u) e += edgeCost(arr[v], arr[k]);
+      return e;
+    };
+    const cur = shuffle(tokens);
+    let E = 0;
+    for (let i = 0; i < cur.length; i++) for (const k of nbrs[i]) if (k > i) E += edgeCost(cur[i], cur[k]);
+    let bestArr = cur.slice(), bestE = E, T = 3.5;
+    const t0 = Date.now();
+    for (let s = 0; s < 60000; s++) {
+      if ((s & 255) === 0 && Date.now() - t0 > 80) break;
+      const u = ri(cur.length), v = ri(cur.length);
+      if (u === v || cur[u] === cur[v]) continue;
+      const before = localE(cur, u, v);
+      [cur[u], cur[v]] = [cur[v], cur[u]];
+      const d = localE(cur, u, v) - before;
+      if (d <= 0 || ri(1000000) < Math.exp(-d / T) * 1000000) {
+        E += d;
+        if (E < bestE) { bestE = E; bestArr = cur.slice(); }
+      } else [cur[u], cur[v]] = [cur[v], cur[u]];
+      T = Math.max(T * 0.9997, 0.05);
+    }
+    for (let i = 0; i < bestArr.length; i++) for (const k of nbrs[i])
+      if (k > i && badFn(bestArr[i], bestArr[k])) return null; // 仍有硬冲突
+    return bestArr;
+  };
+  const polishPlacement = (start) => { // 保持硬约束合法：软退火（Metropolis）继续降低软约束罚分
+    const p = start.slice();
+    const badFn = hardBad(1);
+    const local = (u, v) => {
+      let e = 0;
+      for (const k of nbrs[u]) e += edgeSoft(p[u], p[k]);
+      for (const k of nbrs[v]) if (k !== u) e += edgeSoft(p[v], p[k]);
+      for (const [a, b] of closePairs) if (a === u || b === u || a === v || b === v) e += isHigh(p[a]) && isHigh(p[b]) ? 3 : 0;
+      return e;
+    };
+    let T = 0.8;
+    const t0 = Date.now();
+    for (let it = 0; it < 60000 && Date.now() - t0 < 250; it++) {
+      if (it > 0 && it % 1024 === 0 && scorePlacement(p) === 0) break; // 已无软罚分，提前收工
+      const u = ri(p.length), v = ri(p.length);
+      if (u === v || p[u] === p[v]) continue;
+      const before = local(u, v);
+      [p[u], p[v]] = [p[v], p[u]];
+      let ok = true;
+      for (const k of nbrs[u]) if (badFn(p[u], p[k])) { ok = false; break; }
+      if (ok) for (const k of nbrs[v]) if (badFn(p[v], p[k])) { ok = false; break; }
+      if (ok) {
+        const d = local(u, v) - before;
+        if (!(d <= 0 || ri(1000000) < Math.exp(-d / T) * 1000000)) [p[u], p[v]] = [p[v], p[u]];
+      } else [p[u], p[v]] = [p[v], p[u]];
+      T = Math.max(T * 0.9998, 0.05);
+    }
+    for (let i = 0; i < p.length; i++) for (const k of nbrs[i])
+      if (k > i && badFn(p[i], p[k])) return start; // 安全网：绝不返回破坏硬约束的解
+    return p;
+  };
+  let annealedPath = false;
+  if (!refine(hardBad(0), 16, 600, 60) && // 含 2/12 强制（标准图几乎总是一次成功）
+      !refine(hardBad(1), 8, 2000, 120)) { // 退而求其次：保相同数字与 6-8 互斥
+    const annealed = annealRepair(); // 超大图兜底前最后一搏：模拟退火修复
+    if (annealed) {
+      best = { placement: annealed, score: scorePlacement(annealed) };
+      annealedPath = true;
+    }
   }
-  if (!numPlaced) landHexes.forEach((h, i) => h.number = tokens[i]); // 兜底
+  if (best && best.score > 0 && landHexes.length > 19) { // small 图的贪心解已近最优，实测 polish 无收益，跳过省时
+    let cured = polishPlacement(best.placement);
+    if (annealedPath && scorePlacement(cured) > 0) cured = polishPlacement(cured); // 退火解更粗糙，再抛光一轮
+    best = { placement: cured, score: scorePlacement(cured) };
+  }
+  if (best) landHexes.forEach((h, i) => { h.number = best.placement[i]; });
+  else { // 最终兜底（实测不会触发）
+    const p = shuffle(tokens);
+    landHexes.forEach((h, i) => { h.number = p[i]; });
+  }
 
   // 固定海上六边形的中心与朝岸方向；只随机港口类型，不轮转连接点。
   const coastEdges = edges.filter(e => e.hexes.length === 1);
@@ -784,6 +900,11 @@ export function syncActionClocks(g, now = Date.now()) {
   const ac = g.actionClocks || (g.actionClocks = { setup: null, turn: null, discards: {}, offer: null });
   const human = i => Number.isInteger(i) && g.players[i]?.kind === 'human';
   const awaitingHumanOffer = !!(g.offer && g.offer.targets.some(actor => human(actor)));
+  // Other players' mandatory discards happen on their own clocks. The current
+  // player is blocked until they finish, so that wait must not consume the
+  // current player's remaining turn time.
+  const awaitingOtherHumanDiscard = g.discardQueue.some(actor => actor !== g.current && human(actor));
+  const turnPaused = awaitingHumanOffer || awaitingOtherHumanDiscard;
   if (g.phase === 'setup') {
     const actor = g.setupSteps[g.setupStep]?.p;
     const key = actor == null ? null : `${g.id}:setup:${g.setupStep}`;
@@ -793,9 +914,9 @@ export function syncActionClocks(g, now = Date.now()) {
   if (g.phase === 'play' && human(g.current)) {
     const key = `${g.id}:turn:${g.turn}:${g.current}`;
     if (!ac.turn || ac.turn.key !== key) ac.turn = { key, actor: g.current, deadline: now + ms, pausedRemaining: null };
-    // Give human recipients their full response window: pause the offerer's turn
-    // clock while waiting, then resume with the remaining time once it resolves.
-    if (awaitingHumanOffer) {
+    // Pause while human recipients respond to an offer or other humans discard,
+    // then resume with the remaining time once every wait has resolved.
+    if (turnPaused) {
       if (ac.turn.pausedRemaining == null) ac.turn.pausedRemaining = Math.max(0, ac.turn.deadline - now);
     } else if (ac.turn.pausedRemaining != null) {
       ac.turn.deadline = now + ac.turn.pausedRemaining;

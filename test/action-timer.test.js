@@ -132,8 +132,8 @@ test('交易回应独立计时，超时自动拒绝；机器人目标不产生�
   assert.equal(g.turn, 1, '拒绝回应不会结束当前回合');
 });
 
-test('当前玩家回合超时能处理 7 点的弃牌、强盗与抢牌并结束回合', () => {
-  const g = game({ actionSeconds: 30 });
+test('当前玩家回合超时能处理机器人 7 点的弃牌、强盗与抢牌并结束回合', () => {
+  const g = game({ actionSeconds: 30, playerKinds: ['human', 'bot'], playerNames: ['A', 'B'] });
   const now = Date.now() + 1000;
   finishSetupAt(g, now);
   const p1 = g.players[1];
@@ -145,7 +145,7 @@ test('当前玩家回合超时能处理 7 点的弃牌、强盗与抢牌并结�
   g.robberByKnight = false;
   syncActionClocks(g, now);
   const turn = timer(g, 'turn', 0);
-  assert.ok(timer(g, 'discard', 1));
+  assert.equal(timer(g, 'discard', 1), undefined, '机器人弃牌不产生独立时钟，也不暂停真人回合');
   expireActionTimers(g, turn.deadline);
   assert.equal(g.current, 1);
   assert.equal(g.turn, 2);
@@ -253,4 +253,90 @@ test('待处理事件期间交易回应超时仍会自动拒绝，不会重置�
   assert.equal(g.needMoveRobber, true, '拒绝提案不应替发起者移动强盗');
   assert.equal(g.log.filter(l => l.text.includes('回应交易超时，系统自动拒绝')).length, 2);
   assert.equal(actionTimers(g).some(t => t.kind === 'offer'), false, '过期回应不会被重新计时');
+});
+
+test('其他真人玩家弃牌时暂停当前玩家回合时限，弃牌结束后恢复剩余时间', () => {
+  const g = game({ actionSeconds: 30 });
+  const now = Date.now() + 1000;
+  finishSetupAt(g, now);
+  const rollAt = now + 5000;
+  assert.equal(timer(g, 'turn', 0).deadline, now + 30000);
+  const p1 = g.players[1];
+  p1.res = { wood: 4, brick: 4, sheep: 0, wheat: 0, ore: 0 };
+  g.rolled = true;
+  g.dice = { a: 3, b: 4, when: rollAt };
+  g.discardQueue = [1];
+  g.needMoveRobber = true;
+  syncActionClocks(g, rollAt);
+  assert.equal(timer(g, 'turn', 0), undefined, '其他真人弃牌期间当前玩家回合暂停计时');
+  assert.deepEqual(actionTimers(g).map(t => t.kind), ['discard']);
+  assert.equal(timer(g, 'discard', 1).deadline, rollAt + 30000);
+  const discardAt = rollAt + 10000;
+  assert.equal(playerAct(g, p1.id, { type: 'discard', res: { wood: 4 } }, discardAt), null);
+  assert.equal(timer(g, 'discard', 1), undefined);
+  assert.equal(timer(g, 'turn', 0).deadline, discardAt + 25000, '弃牌结束后恢复掷骰前剩余的 25 秒');
+});
+
+test('其他真人弃牌超时后恢复当前玩家剩余回合时限，且不会提前结束其回合', () => {
+  const g = game({ actionSeconds: 30 });
+  const now = Date.now() + 1000;
+  finishSetupAt(g, now);
+  const rollAt = now + 5000;
+  const p1 = g.players[1];
+  p1.res = { wood: 5, brick: 3, sheep: 0, wheat: 0, ore: 0 };
+  g.rolled = true;
+  g.dice = { a: 3, b: 4, when: rollAt };
+  g.discardQueue = [1];
+  g.needMoveRobber = true;
+  syncActionClocks(g, rollAt);
+  const discard = timer(g, 'discard', 1);
+  const expired = expireActionTimers(g, discard.deadline);
+  assert.deepEqual(expired.map(entry => entry.kind), ['discard']);
+  assert.equal(g.current, 0, '其他玩家弃牌超时不会结束当前玩家回合');
+  assert.equal(g.discardQueue.length, 0);
+  assert.equal(cards(p1), 4);
+  assert.equal(timer(g, 'turn', 0).deadline, discard.deadline + 25000, '回合时限从弃牌结束后恢复剩余 25 秒');
+  const ended = expireActionTimers(g, timer(g, 'turn', 0).deadline);
+  assert.equal(ended.some(entry => entry.kind === 'turn' && entry.actor === 0), true);
+  assert.equal(g.current, 1);
+});
+
+test('当前玩家自己的弃牌仍计入其回合时限，不暂停回合计时', () => {
+  const g = game({ actionSeconds: 30 });
+  const now = Date.now() + 1000;
+  finishSetupAt(g, now);
+  g.players[0].res = { wood: 8, brick: 0, sheep: 0, wheat: 0, ore: 0 };
+  const rollAt = now + 5000;
+  g.rolled = true;
+  g.dice = { a: 3, b: 4, when: rollAt };
+  g.discardQueue = [0];
+  g.needMoveRobber = true;
+  syncActionClocks(g, rollAt);
+  assert.deepEqual(actionTimers(g).map(t => t.kind).sort(), ['discard', 'turn']);
+  assert.equal(timer(g, 'turn', 0).deadline, now + 30000);
+  assert.equal(timer(g, 'discard', 0).deadline, rollAt + 30000);
+});
+
+test('交易回应与其他真人弃牌同时待处理时，两者都结束才恢复当前回合时限', () => {
+  const g = game({ actionSeconds: 30 });
+  const now = Date.now() + 1000;
+  finishSetupAt(g, now);
+  g.players[0].res.wood = 1;
+  g.players[1].res = { wood: 5, brick: 3, sheep: 0, wheat: 0, ore: 0 };
+  g.rolled = true;
+  assert.equal(playerAct(g, g.players[0].id, { type: 'offerTrade', give: { wood: 1 }, want: { ore: 1 }, targets: [1] }, now + 5000), null);
+  assert.deepEqual(actionTimers(g).map(t => t.kind), ['offer']);
+  g.rolled = true;
+  g.dice = { a: 3, b: 4, when: now + 6000 };
+  g.discardQueue = [1];
+  g.needMoveRobber = true;
+  syncActionClocks(g, now + 6000);
+  assert.equal(timer(g, 'turn', 0), undefined);
+  assert.deepEqual(actionTimers(g).map(t => t.kind).sort(), ['discard', 'offer']);
+  assert.equal(playerAct(g, g.players[1].id, { type: 'rejectOffer' }, now + 16000), null);
+  assert.equal(timer(g, 'turn', 0), undefined, '仍待弃牌时不恢复回合时限');
+  assert.deepEqual(actionTimers(g).map(t => t.kind), ['discard']);
+  const discardAt = now + 17000;
+  assert.equal(playerAct(g, g.players[1].id, { type: 'discard', res: { wood: 4 } }, discardAt), null);
+  assert.equal(timer(g, 'turn', 0).deadline, discardAt + 25000);
 });
