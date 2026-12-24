@@ -1866,6 +1866,12 @@ function getBoardLayer(w, hgt, dpr) {
   g.fillStyle = '#e6c084'; g.fill(unionPath(bands.sand[1], .02));
 
   if (stripsReady) {
+    // Clip every strip to the buffered union outline: straight edges keep
+    // their full band, while strip ends and corner patches that would poke
+    // past a convex vertex are trimmed onto the natural rounded corner.
+    const coastClip = unionPath(bands.deep[1] + .02 * s, .03);
+    g.save();
+    g.clip(coastClip);
     const drawBand = (name, ex, ey, ux, uy, len, shrink, alpha, flip) => {
       const img = COAST_LAYERS[name];
       const rIn = bands[name][0] * shrink, rOut = bands[name][1] * shrink;
@@ -1888,8 +1894,9 @@ function getBoardLayer(w, hgt, dpr) {
         const ul = Math.hypot(ux, uy) || 1;
         drawBand(name, ex, ey, ux / ul, uy / ul, s * 1.18, 1, alpha, seeded(e, 3.1) > .5);
       }
-      for (const c of cornerPatches) drawBand(name, c.x, c.y, c.ux, c.uy, s * .95, .92, alpha, seeded(c, 7.7) > .5);
+      for (const c of cornerPatches) drawBand(name, c.x, c.y, c.ux, c.uy, s * .62, .92, alpha, seeded(c, 7.7) > .5);
     }
+    g.restore();
   }
 
   // Terrain art only: the coast stays outside the wooden tile borders.
