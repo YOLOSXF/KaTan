@@ -45,12 +45,9 @@ try{
   assert.equal(await run("fetch('/assets/terrain/wood.webp').then(r=>r.headers.get('content-type'))"),'image/webp','terrain art is served with image/webp');
   await until("typeof oceanImage!=='undefined'&&oceanImage.complete&&oceanImage.naturalWidth===676&&oceanImage.naturalHeight===488");
   assert.equal(await run("fetch('/assets/terrain/ocean.webp').then(r=>r.headers.get('content-type'))"),'image/webp','ocean art is served with image/webp');
-  await until("typeof sandImage!=='undefined'&&sandImage.complete&&sandImage.naturalWidth===512&&sandImage.naturalHeight===512");
-  assert.equal(await run("fetch('/assets/terrain/sand.webp').then(r=>r.headers.get('content-type'))"),'image/webp','sand art is served with image/webp');
-  await until("typeof foamImage!=='undefined'&&foamImage.complete&&foamImage.naturalWidth===512&&foamImage.naturalHeight===512");
-  assert.equal(await run("fetch('/assets/terrain/foam.webp').then(r=>r.headers.get('content-type'))"),'image/webp','foam art is served with image/webp');
-  await until("typeof shallowImage!=='undefined'&&shallowImage.complete&&shallowImage.naturalWidth===512&&shallowImage.naturalHeight===512");
-  assert.equal(await run("fetch('/assets/terrain/shallow.webp').then(r=>r.headers.get('content-type'))"),'image/webp','shallow art is served with image/webp');
+  await until("typeof COAST_LAYERS!=='undefined'&&['deep','water','sand','foam'].every(n=>COAST_LAYERS[n].complete&&COAST_LAYERS[n].naturalWidth>1000&&COAST_LAYERS[n].naturalHeight>80)");
+  assert.equal(await run("fetch('/assets/coastline/layers/sand_layer.png').then(r=>r.headers.get('content-type'))"),'image/png','coast layer strips are served as PNG with alpha');
+  assert.equal(await run("fetch('/assets/coastline/config/coastline_config.json').then(r=>r.json()).then(c=>[c.hexOrientation,c.edgeDirectionStart,c.edgeDirectionOrder,c.useTerrainWoodBorder].join('|'))"),'pointy-top|upper-right|clockwise|true','coast config documents the shared direction system');
   await until("Object.entries(resourceImages).filter(([r])=>r!=='desert').every(([,i])=>i.complete&&i.naturalWidth===256&&i.naturalHeight===256)");
   assert.equal(await run("fetch('/assets/resources/wood.webp').then(r=>r.headers.get('content-type'))"),'image/webp','resource art is served with image/webp');
   await until("[...document.querySelectorAll('.art-hex img')].every(i=>i.complete&&i.naturalWidth===256&&i.src.includes('/assets/resources/'))");

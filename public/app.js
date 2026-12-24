@@ -1662,30 +1662,25 @@ oceanImage.decoding = 'async';
 oceanImage.onload = () => { oceanLayer = null; if (S) drawBoard(); };
 oceanImage.src = '/assets/terrain/ocean.webp';
 
-// Shoreline under the tiles: wooden borders stay the main tile divider. Outside
-// them the coast follows the coastline sheet: a thin gold beach, ragged white
-// surf, a bright lagoon rim and a narrow turquoise band that feathers into the
-// open sea. Only exposed hex edges receive these layers.
-const sandImage = new Image();
-sandImage.decoding = 'async';
-sandImage.onload = () => { boardLayer = null; if (S) drawBoard(); };
-sandImage.src = '/assets/terrain/sand.webp';
-// Seamless translucent foam lace cut from the coastline sheet's own surf
-// scallops; it breaks up the white band and dots the lagoon with froth.
-const foamImage = new Image();
-foamImage.decoding = 'async';
-foamImage.onload = () => { boardLayer = null; if (S) drawBoard(); };
-foamImage.src = '/assets/terrain/foam.webp';
-// Painted turquoise water texture carrying the sheet's white wave streaks.
-const shallowImage = new Image();
-shallowImage.decoding = 'async';
-shallowImage.onload = () => { boardLayer = null; if (S) drawBoard(); };
-shallowImage.src = '/assets/terrain/shallow.webp';
+// Shoreline under the tiles: wooden borders stay the main tile divider. The
+// coast is painted from the transparent layer strips exported out of
+// ui/海岸透明分层素材.png (see docs/superpowers/specs/2026-12-24-coastline-module-system.md).
+// Each exposed hex edge receives one copy of every strip — anchored at the
+// edge midpoint, long axis along the edge, art top facing the sea — and every
+// convex corner gets a shorter patch along the bisector, so 1/2/3-edge coasts
+// merge into one continuous painted band without a second wood border.
+const COAST_LAYERS = {};
+for (const [name, file] of Object.entries({
+  deep: 'water_bg', water: 'shallow_water_layer', sand: 'sand_layer', foam: 'foam_layer',
+})) {
+  const img = new Image();
+  img.decoding = 'async';
+  img.onload = () => { boardLayer = null; if (S) drawBoard(); };
+  img.src = `/assets/coastline/layers/${file}.png`;
+  COAST_LAYERS[name] = img;
+}
 
 const COAST = {
-  sand: '#f0c981',
-  sandWet: '#ddb069',
-  foam: 'rgba(253,251,242,.98)',
   seeds: { small: .8, medium: 1.9, large: 3.2, epic: 4.4, twin: 5.7 },
   corners: [-90, -30, 30, 90, 150, 210].map(d => d * Math.PI / 180),
   // Neighbor directions in axial order and the matching hex edge (0 = upper-right
@@ -1779,20 +1774,19 @@ function shoreNoise(x, y, seed) {
     + .04 * Math.sin((x * 1.7 - y) * 9.4 + seed * 2.2);
 }
 
-// Pixel radii from the wooden frame outwards, measured off the coastline sheet:
-// a thin gold beach, wet sand lip, ragged white surf, bright lagoon rim, the
-// painted turquoise band, a broken shelf and one soft outer wash that dissolves
-// into the sea. The whole system stays near .31R so the island never reads as
-// sitting on a continuous outer plate. Floors keep phones legible.
-function shoreOffsets(s) {
-  const sand = Math.max(.058 * s, 1);
-  const wet = sand + Math.max(.014 * s, .35);
-  const foam = wet + Math.max(.050 * s, .8);
-  const inner = foam + Math.max(.016 * s, .3);
-  const shallow = inner + Math.max(.085 * s, 1.1);
-  const shelf = shallow + Math.max(.040 * s, .6);
-  const wash = shelf + Math.max(.050 * s, .8);
-  return { sand, wet, foam, inner, shallow, shelf, wash };
+// Radial layout of the painted strips, measured off the coastline module
+// sheets: a thin gold beach, ragged foam lace at its seaward rim, the painted
+// turquoise band and a deep outer edge that feathers into the sea. Distances
+// run from the hex edge line seawards; negative margins tuck under the wooden
+// border so the terrain art covers them. Ratios mirror coastline_config.json.
+function shoreBands(s) {
+  return {
+    deep: [.13 * s, .25 * s],
+    water: [-.01 * s, .17 * s],
+    sand: [-.05 * s, .075 * s],
+    foam: [.02 * s, .115 * s],
+    outer: Math.max(.25 * s, 3),
+  };
 }
 
 // The layered shoreline and terrain art are composed into one view-sized
@@ -1811,26 +1805,14 @@ function getBoardLayer(w, hgt, dpr) {
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   const s = view.scale, k = s / 202;
   const seed = COAST.seeds[S.settings?.mapSize] ?? (S.map.hexes.length * .173);
-  const sandReady = !!(sandImage.complete && sandImage.naturalWidth);
-  const foamReady = !!(foamImage.complete && foamImage.naturalWidth);
-  const shallowReady = !!(shallowImage.complete && shallowImage.naturalWidth);
-
-  // Wooden tile borders stay the main divider. The coast is layered from the
-  // shared world-space washes inward: soft outer glazing, two-step turquoise
-  // water, a foamy rim, then wet and dry sand. Only edges facing empty sea are
-  // sampled for the foam lace, so inland borders never gain a second coast.
-  const offsets = shoreOffsets(s);
+  const bands = shoreBands(s);
   const shore = S.map.hexes.map(h => {
     const [sx, sy] = W2S(h.x, h.y);
     return { h, cx: sx + padX, cy: sy + padY };
   });
-  const shorePath = (band, wobble) => {
-    const p = new Path2D();
-    for (const t of shore) wavyShoreSubpath(p, t.cx, t.cy, s, offsets[band], wobble * s, t.h, seed);
-    return p;
-  };
   const occupied = new Set(S.map.hexes.map(h => `${h.q},${h.r}`));
   const openEdges = [];
+  const openSet = new Set();
   for (const t of shore) {
     const h = t.h;
     for (const [dir, edge] of COAST.neighborEdges) {
@@ -1842,6 +1824,7 @@ function getBoardLayer(w, hgt, dpr) {
         lx2: Math.cos(c2) * s, ly2: Math.sin(c2) * s,
         phase: seed + h.x * .13 + h.y * .17 + edge * .31,
       });
+      openSet.add(`${h.q},${h.r}:${edge}`);
     }
   }
   const seeded = (e, salt) => {
@@ -1849,184 +1832,65 @@ function getBoardLayer(w, hgt, dpr) {
       + salt * 13.17 + seed * 41.9) * 12.9898) * 43758.5453;
     return v - Math.floor(v);
   };
-  const edgeNoise = (e, f, nudge = 0) => shoreNoise(
-    e.t.h.x + (e.lx1 + (e.lx2 - e.lx1) * f) / s,
-    e.t.h.y + (e.ly1 + (e.ly2 - e.ly1) * f) / s, seed + nudge);
-  const across = (e, f, d) => [
-    e.t.cx + e.lx1 + (e.lx2 - e.lx1) * f + e.nrm[0] * d,
-    e.t.cy + e.ly1 + (e.ly2 - e.ly1) * f + e.nrm[1] * d,
-  ];
-
-  const washPath = shorePath('wash', .10);
-  const shelfPath = shorePath('shelf', .075);
-  const shallowPath = shorePath('shallow', .05);
-  const innerPath = shorePath('inner', .045);
-  const foamPath = shorePath('foam', .05);
-  const sandWetPath = shorePath('wet', .02);
-  const sandPath = shorePath('sand', .014);
-
-  const coastPattern = (img, scale) => {
-    const pattern = g.createPattern(img, 'repeat');
-    if (!pattern) return null;
-    if (typeof pattern.setTransform === 'function') {
-      const ps = s / scale;
-      pattern.setTransform(new DOMMatrix([ps, 0, 0, ps, view.ox + padX, view.oy + padY]));
+  // Convex corners: two open edges of one tile meeting at a vertex. A shorter
+  // strip patch along the bisector keeps the band wrapped around the point.
+  const cornerPatches = [];
+  for (const t of shore) {
+    for (let k = 0; k < 6; k++) {
+      if (!openSet.has(`${t.h.q},${t.h.r}:${(k + 5) % 6}`)) continue;
+      if (!openSet.has(`${t.h.q},${t.h.r}:${k}`)) continue;
+      const nA = COAST.normals[(k + 5) % 6], nB = COAST.normals[k];
+      let bx = nA[0] + nB[0], by = nA[1] + nB[1];
+      const bl = Math.hypot(bx, by) || 1; bx /= bl; by /= bl;
+      cornerPatches.push({
+        t, edge: k,
+        x: t.cx + Math.cos(COAST.corners[k]) * s,
+        y: t.cy + Math.sin(COAST.corners[k]) * s,
+        ux: -by, uy: bx,
+      });
     }
-    return pattern;
+  }
+  const stripsReady = ['deep', 'water', 'sand', 'foam']
+    .every(n => COAST_LAYERS[n].complete && COAST_LAYERS[n].naturalWidth);
+
+  // A faint union wash seats the painted strips on continuous colour even
+  // while assets stream in: a gold rim under the beach, a soft turquoise
+  // glow under the water. Both are buffered unions of every tile, so they
+  // follow the island outline exactly and vanish under inland borders.
+  const unionPath = (radius, wobble) => {
+    const p = new Path2D();
+    for (const t of shore) wavyShoreSubpath(p, t.cx, t.cy, s, radius, wobble * s, t.h, seed);
+    return p;
   };
-  const shallowPattern = shallowReady ? coastPattern(shallowImage, 210) : null;
-  const foamPattern = foamReady ? coastPattern(foamImage, 160) : null;
-  const paintPattern = (pattern, clip, alpha) => {
-    if (!pattern) return;
-    g.save();
-    g.clip(clip);
-    g.globalAlpha = alpha;
-    g.fillStyle = pattern;
-    g.fillRect(0, 0, cw, ch);
-    g.restore();
-  };
+  g.fillStyle = 'rgba(96,186,194,.20)'; g.fill(unionPath(bands.water[1], .05));
+  g.fillStyle = '#e6c084'; g.fill(unionPath(bands.sand[1], .02));
 
-  // Lay the water from the outside in, keeping the outer contour feathered:
-  // one translucent wash, a broken shelf, then the painted turquoise band and
-  // the bright lagoon rim hugging the surf. Each band rides its own noise
-  // amplitude, so the shore melts into the sea instead of forming a hard
-  // plate around the island.
-  g.fillStyle = 'rgba(88,172,184,.14)'; g.fill(washPath);
-  g.fillStyle = 'rgba(70,162,176,.30)'; g.fill(shelfPath);
-  paintPattern(shallowPattern, shelfPath, .10);
-  const shallowFill = g.createLinearGradient(0, ch, cw, 0);
-  shallowFill.addColorStop(0, 'rgba(58,160,172,.96)');
-  shallowFill.addColorStop(.55, 'rgba(80,178,186,.96)');
-  shallowFill.addColorStop(1, 'rgba(104,194,198,.96)');
-  g.fillStyle = shallowFill; g.fill(shallowPath);
-  g.fillStyle = 'rgba(140,206,203,.95)'; g.fill(innerPath);
-
-  paintPattern(shallowPattern, shallowPath, .34);
-  paintPattern(foamPattern, shallowPath, .12);
-
-  // The white surf hugs the beach. Its wavy outline comes from a stronger noise
-  // amplitude than the water bands, and turquoise pools are cut back into the
-  // ring so it reads as hand-painted foam rather than a solid white stripe.
-  g.fillStyle = COAST.foam; g.fill(foamPath);
-  g.save();
-  g.clip(foamPath);
-  for (const e of openEdges) {
-    const along = Math.atan2(e.nrm[1], e.nrm[0]) + Math.PI / 2;
-    for (let j = 0; j < 12; j++) {
-      const f = .03 + seeded(e, j * 2.1 + 9.3) * .94;
-      const t = .1 + .8 * seeded(e, j * 3.3 + 17.1);
-      const d = offsets.wet + (offsets.foam - offsets.wet) * t;
-      const [x, y] = across(e, f, d);
-      const rx = Math.max(.5, (.008 + .016 * seeded(e, j + 27.4)) * s);
-      const ry = rx * (.35 + .4 * seeded(e, j + 31.2));
-      g.beginPath();
-      g.ellipse(x, y, rx, ry, along + (seeded(e, j + 35.7) - .5) * .9, 0, Math.PI * 2);
-      g.fillStyle = `rgba(88,186,198,${.4 + .4 * seeded(e, j + 37.5)})`;
-      g.fill();
-    }
-  }
-  g.restore();
-  // Re-introduce a faint layer of the lace texture over the cutouts, so the
-  // ring's openings become ragged, frothy flecks instead of smooth oval holes.
-  paintPattern(foamPattern, foamPath, .32);
-
-  // Scalloped white puffs bloom from the seaward edge of the foam into the
-  // lagoon. They are clipped to the shallow union, keeping them in water.
-  g.save();
-  g.clip(shallowPath);
-  for (const e of openEdges) {
-    for (let j = 0; j < 9; j++) {
-      const f = (j + .08 + .84 * seeded(e, j * 1.7 + 3.3)) / 9;
-      const d = offsets.foam + (-.010 + .042 * seeded(e, j * 2.3 + 6.6)) * s;
-      const [x, y] = across(e, f, d);
-      const r = Math.max(.65, (.010 + .016 * seeded(e, j + 1.2)) * s);
-      g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2);
-      g.fillStyle = `rgba(255,253,247,${.7 + .26 * seeded(e, j + 12.4)})`;
-      g.fill();
-    }
-  }
-  g.restore();
-
-  // Hand-drawn wave crests and froth dots drift across the turquoise lagoon.
-  // Separate layers hug the surf, break up the light water and curl along the
-  // deeper shelf, mirroring the sheet's white wavy brushwork. All strokes are
-  // clipped to the shelf union, so they cannot touch the beach.
-  g.save();
-  g.clip(shelfPath);
-  g.lineCap = 'round'; g.lineJoin = 'round';
-  const crestBase = [
-    offsets.foam + .014 * s,
-    offsets.shallow - .018 * s,
-    offsets.shelf - .022 * s,
-  ];
-  for (const e of openEdges) {
-    for (let layer = 0; layer < crestBase.length; layer++) {
-      const pieces = layer === 2 ? 1 : 2;
-      for (let j = 0; j < pieces; j++) {
-        const start = .05 + seeded(e, layer * 5 + j * 2.3 + .7) * .58;
-        const span = Math.min(.93 - start, .18 + seeded(e, layer * 8 + j * 3.1 + 2.2) * .34);
-        g.beginPath();
-        for (let n = 0; n <= 12; n++) {
-          const f = start + span * n / 12;
-          const d = crestBase[layer] + .016 * s * edgeNoise(e, f, layer * .31)
-            + .008 * s * Math.sin(f * Math.PI * 5 + e.phase * 1.6 + layer);
-          const [x, y] = across(e, f, d);
-          if (n === 0) g.moveTo(x, y); else g.lineTo(x, y);
-        }
-        g.strokeStyle = [
-          'rgba(255,249,236,.62)',
-          'rgba(255,253,247,.82)',
-          'rgba(255,252,244,.72)',
-        ][layer];
-        g.lineWidth = Math.max(.7, [.008, .012, .009][layer] * s);
-        g.stroke();
+  if (stripsReady) {
+    const drawBand = (name, ex, ey, ux, uy, len, shrink, alpha, flip) => {
+      const img = COAST_LAYERS[name];
+      const rIn = bands[name][0] * shrink, rOut = bands[name][1] * shrink;
+      g.save();
+      g.globalAlpha = alpha;
+      g.translate(ex, ey);
+      g.rotate(Math.atan2(uy, ux));
+      if (flip) g.scale(-1, 1);
+      g.drawImage(img, 0, 0, img.naturalWidth, img.naturalHeight, -len / 2, -rOut, len, rOut - rIn);
+      g.restore();
+    };
+    // Outside-in passes keep every layer's stacking identical along the whole
+    // outline: deep water, turquoise band, gold beach, then foam lace on top
+    // of the sand/water seam. Strips run slightly past the vertices so
+    // neighbouring edges overlap into one continuous stroke.
+    for (const [name, alpha] of [['deep', .42], ['water', 1], ['sand', 1], ['foam', .92]]) {
+      for (const e of openEdges) {
+        const ex = e.t.cx + (e.lx1 + e.lx2) / 2, ey = e.t.cy + (e.ly1 + e.ly2) / 2;
+        const ux = e.lx2 - e.lx1, uy = e.ly2 - e.ly1;
+        const ul = Math.hypot(ux, uy) || 1;
+        drawBand(name, ex, ey, ux / ul, uy / ul, s * 1.18, 1, alpha, seeded(e, 3.1) > .5);
       }
-      const bubbles = layer === 0 ? 2 : 3;
-      for (let j = 0; j < bubbles; j++) {
-        const f = .09 + seeded(e, layer * 4 + j * 1.9 + 5.1) * .82;
-        const d = crestBase[layer] + .018 * s * edgeNoise(e, f, layer * .2);
-        const [x, y] = across(e, f, d);
-        const r = Math.max(.55, (.004 + .006 * seeded(e, j + layer * 3.8 + 8.2)) * s);
-        g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2);
-        g.fillStyle = `rgba(255,252,243,${.48 + .3 * seeded(e, j + 2.7)})`;
-        g.fill();
-      }
+      for (const c of cornerPatches) drawBand(name, c.x, c.y, c.ux, c.uy, s * .95, .92, alpha, seeded(c, 7.7) > .5);
     }
   }
-  g.restore();
-
-  // Wet sand forms a slightly darker lip under the surf; the dry part carries
-  // the watercolor sand grain. The pattern is anchored in world space so the
-  // beach keeps the same texture while the board is panned.
-  g.fillStyle = COAST.sandWet; g.fill(sandWetPath);
-  g.fillStyle = COAST.sand; g.fill(sandPath);
-  if (sandReady) {
-    const pattern = g.createPattern(sandImage, 'repeat');
-    if (pattern) {
-      if (typeof pattern.setTransform === 'function') {
-        const ps = s / 96;
-        pattern.setTransform(new DOMMatrix([ps, 0, 0, ps, view.ox + padX, view.oy + padY]));
-      }
-      g.save(); g.globalAlpha = .55; g.fillStyle = pattern; g.fill(sandPath); g.restore();
-    }
-  }
-  // A few loose grains and shell flecks keep the beach from reading as a flat
-  // strip when zoomed in, without competing with the terrain artwork.
-  g.save();
-  g.clip(sandWetPath);
-  for (const e of openEdges) {
-    for (let j = 0; j < 4; j++) {
-      const f = .08 + seeded(e, j + 23.1) * .84;
-      const d = offsets.sand + .006 * s + (offsets.wet - offsets.sand) * seeded(e, j + 31.7);
-      const [x, y] = across(e, f, d);
-      const r = Math.max(.35, (.0024 + .0035 * seeded(e, j + 41.9)) * s);
-      g.beginPath(); g.ellipse(x, y, r * 1.25, r * .72,
-        seeded(e, j + 9.7) * Math.PI, 0, Math.PI * 2);
-      g.fillStyle = j % 2 ? 'rgba(160,118,66,.14)' : 'rgba(255,246,220,.24)';
-      g.fill();
-    }
-  }
-  g.restore();
 
   // Terrain art only: the coast stays outside the wooden tile borders.
   for (const h of S.map.hexes) {
@@ -2118,7 +1982,7 @@ function fitBoard() {
   // for a slightly bigger shore by shrinking the whole board. The radii have
   // pixel floors, hence a couple of short fixed-point passes.
   for(let i=0;i<4;i++){
-    const extra=Math.max(0,shoreOffsets(scale).wash-15)/scale;
+    const extra=Math.max(0,shoreBands(scale).outer-15)/scale;
     scale=Math.max(1,Math.min((w-30)/(maxX-minX+extra*2),(h-top-bottom)/(maxY-minY+extra*2)));
   }
   fitScale=scale;view={scale,ox:w/2-(minX+maxX)/2*scale,oy:top+(h-top-bottom)/2-(minY+maxY)/2*scale};
