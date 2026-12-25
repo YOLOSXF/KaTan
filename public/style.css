@@ -2319,11 +2319,12 @@ footer#actionbar {
   z-index:50;
   overflow:hidden;
   color:#f8eacb;
-  background:
-    radial-gradient(ellipse 70% 48% at 50% 10%,#315b51 0,transparent 62%),
-    radial-gradient(ellipse 60% 45% at 50% 100%,#5b371e 0,transparent 62%),
-    linear-gradient(180deg,#12211d 0%,#15140f 58%,#1a120c 100%);
+  background:#2b170d;
   animation:resultFadeIn .22s ease-out;
+}
+
+#result.result-screen.is-open {
+  background:#2b170d url('/assets/ui/settlement-wood.webp') center/cover no-repeat;
 }
 
 #result .result-sheet {
@@ -2417,11 +2418,12 @@ footer#actionbar {
 
 .result-meta {
   overflow:hidden;
-  color:#ad9b79;
+  color:#cbb690;
   font-size:10.5px;
   line-height:1.3;
   letter-spacing:.03em;
   text-overflow:ellipsis;
+  text-shadow:0 1px 3px #000b;
   white-space:nowrap;
 }
 
@@ -2929,9 +2931,7 @@ footer#actionbar {
 .result-actions {
   flex:none;
   border-top:1px solid #c69c563b;
-  background:linear-gradient(180deg,#15110cd9,#0b0f0de6);
-  -webkit-backdrop-filter:blur(12px);
-  backdrop-filter:blur(12px);
+  background:transparent;
 }
 
 .result-actions-inner {
@@ -2950,6 +2950,7 @@ footer#actionbar {
   color:#d8c39a;
   font-size:12px;
   text-decoration:none;
+  text-shadow:0 1px 3px #000b;
   transition:color .16s;
 }
 
@@ -3005,6 +3006,7 @@ footer#actionbar {
 .result-wait {
   color:#d7c39f;
   font-size:11px;
+  text-shadow:0 1px 3px #000b;
   white-space:nowrap;
 }
 

@@ -160,6 +160,12 @@ try {
   await until("!$('#result').hidden && document.activeElement?.id==='resultSheet'");
   await until("$('.result-panel-art').complete && $('.result-panel-art').naturalWidth===1122 && $('.result-panel-art').naturalHeight===1402");
   assert.equal(await run("fetch('/assets/ui/settlement-panel.webp').then(r=>r.headers.get('content-type'))"), 'image/webp', 'the settlement panel artwork is served as WebP');
+  assert.equal(await run("fetch('/assets/ui/settlement-wood.webp').then(r=>r.headers.get('content-type'))"), 'image/webp', 'the wood background is served as WebP');
+  assert.equal(await run("new Promise(resolve=>{const img=new Image();img.onload=()=>resolve(img.naturalWidth===1600&&img.naturalHeight===1000);img.onerror=()=>resolve(false);img.src='/assets/ui/settlement-wood.webp';})"), true, 'the wood background image loads');
+  const resultBackground = await run("getComputedStyle($('#result')).backgroundImage");
+  assert.match(resultBackground, /settlement-wood\.webp/);
+  assert.equal(resultBackground.includes('gradient'), false, 'the result backdrop is pure wood grain, not a gradient');
+  assert.equal(await run("getComputedStyle($('.result-actions')).backgroundImage"), 'none', 'the footer leaves the wood background visible');
 
   const panelBox = await run("(()=>{const r=$('.result-panel').getBoundingClientRect();return {top:r.top,bottom:r.bottom,left:r.left,right:r.right}})()");
   assert.ok(panelBox.top >= 0 && panelBox.bottom <= 960 && panelBox.left >= 0 && panelBox.right <= 1440, 'the whole panel fits the desktop viewport');
@@ -272,7 +278,7 @@ try {
   console.log(JSON.stringify({
     passed: true,
     featureChecks: [
-      'full-screen-settlement', 'champion-first-ranking', 'shared-ranks', 'score-breakdown', 'row-details',
+      'full-screen-settlement', 'wood-grain-background', 'champion-first-ranking', 'shared-ranks', 'score-breakdown', 'row-details',
       'dismiss-and-reopen', 'escape-focus-return', 'host-restart-pending', 'non-host-waiting', 'spectator-view',
       'mobile-390', 'mobile-320', 'landscape-844x390', 'next-game-close',
     ],

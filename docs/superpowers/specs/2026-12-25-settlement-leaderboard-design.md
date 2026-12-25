@@ -4,7 +4,7 @@
 - 状态：已实现
 - 范围：仅本局结束后的结算，不引入账号、历史成绩、跨局统计或赛季
 - 分支：`feat/in-game-settlement-leaderboard`（基于 `main`）
-- 视觉修订：2026-12-25 使用用户提供的结算面板素材（转为 WebP 后放在 `public/assets/ui/settlement-panel.webp`），按“标题 → 冠军 → 个人成绩 → 完整排行 → 明细”的荣誉榜布局重做结算页
+- 视觉修订：2026-12-25 使用用户提供的结算面板素材（转为 WebP 后放在 `public/assets/ui/settlement-panel.webp`），按“标题 → 冠军 → 个人成绩 → 完整排行 → 明细”的荣誉榜布局重做结算页；页面背景使用同色系暗木纹贴图 `public/assets/ui/settlement-wood.webp`
 
 ## 1. 结论
 
@@ -14,7 +14,7 @@
 
 ## 2. 页面与交互
 
-页面以木质边框与羊皮纸面板素材 `public/assets/ui/settlement-panel.webp` 为主体，并按照参考图的阅读顺序组织内容：
+页面背景为暗色木纹贴图 `public/assets/ui/settlement-wood.webp`（无彩色渐变或光晕）；结算面板使用木质边框与羊皮纸素材 `public/assets/ui/settlement-panel.webp`，并按照参考图的阅读顺序组织内容：
 
 1. 面板顶部横幅显示标题「本局结算」；面板中央的六边形徽章内显示皇冠，下方的羊皮纸铭条显示「本局冠军」、冠军名和最终分数 / 目标分数。
 2. 紧随其后的米色羊皮纸卡显示个人成绩（名次、最终分数、本局目标）；观众位置显示「观战席 / 观战中」和本局人数。
@@ -80,7 +80,7 @@ type GameResult = {
 ## 4. 触发与实现边界
 
 - 结算页是 `#game` 之上的全屏覆盖层，不是弹窗或路由；保持当前 WebSocket 和房间连接。
-- 面板素材是 `public/assets/ui/settlement-panel.webp`，由面板内的装饰性 `<img>` 加载；标题、冠军、个人成绩与排行内容均通过 DOM 叠加，文字保持可选中，素材只作为装饰性背景。
+- 面板素材是 `public/assets/ui/settlement-panel.webp`，由面板内的装饰性 `<img>` 加载；页面底色由 `#result` 的 `settlement-wood.webp` 木纹背景承担，底部操作栏保持透明以露出木纹。标题、冠军、个人成绩与排行内容均通过 DOM 叠加，文字保持可选中，素材只作为装饰性背景。
 - 打开时给 `#game` 设置 `inert`，关闭时恢复；底部操作条不随着结算层隐藏而丢失入口。
 - 结算页没有单独的加载态；数据随终局状态同步到达。
 - 动效只有页面淡入和轻微上浮；`prefers-reduced-motion` 下关闭动画。

@@ -1671,6 +1671,7 @@ function openResultScreen() {
   resultOpen = true;
   resultExpandedPlayer = null;
   renderResultContent();
+  $('#result').classList.add('is-open');
   $('#result').hidden = false;
   $('#game').inert = true;
   requestAnimationFrame(() => { if (resultOpen) $('#resultSheet').focus({ preventScroll: true }); });
@@ -1681,6 +1682,7 @@ function hideResultScreen(restoreFocus = true) {
   resultOpen = false;
   resultExpandedPlayer = null;
   resultRestartPending = false;
+  $('#result').classList.remove('is-open');
   $('#result').hidden = true;
   $('#game').inert = false;
   if (restoreFocus && wasOpen) {
