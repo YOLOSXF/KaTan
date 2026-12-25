@@ -58,6 +58,7 @@ const PRODUCTION_HOLD_MS = 460, PRODUCTION_FLIGHT_MS = 720, PRODUCTION_MAX_CONCU
 let diceMotion = null, productionFx = null, productionRail = null, productionRailHideTimer = 0;
 const prefersReducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 let ws = null, S = null, myToken = null, pickMode = null, hoverTarget = null, modalKind = null;
+let resultOpen = false, resultShownGameId = null, resultExpandedPlayer = null, resultRestartPending = false;
 let botProgress = null;
 const BOT_TOOL_LABELS = Object.freeze({ inspectBuilds:'建造位置', inspectResources:'资源缺口',
   evaluateTrade:'交易收益', inspectRobber:'强盗落点', inspectHistory:'近期局势' });
@@ -164,7 +165,7 @@ function connect(code, password = '') {
       }
     }
     else if (m.type === 'joined' || m.type === 'room') {
-      if (!m.room.started && S) { resetDicePresentation(); cancelResourceMotion(false); S = null; botProgress = null; closeModal(); }
+      if (!m.room.started && S) { resetDicePresentation(); cancelResourceMotion(false); S = null; botProgress = null; closeModal(); hideResultScreen(false); resultShownGameId = null; }
       $('#endGameBtn').hidden = !(m.room.started && m.room.isHost && m.room.mode === 'ai-only');
       showRoom(m.room);
     }
@@ -178,7 +179,7 @@ function connect(code, password = '') {
       actionPending = false;
       if (S && (S.id !== m.state.id || S.current !== m.state.current || m.state.eventPending)) {
         pendingBuild = null;
-        if (!['discard', 'steal', 'win'].includes(modalKind)) closeModal();
+        if (!['discard', 'steal'].includes(modalKind)) closeModal();
       }
       syncRobberMotion(previous, m.state);
       S = m.state; clockReceivedAt = performance.now(); showGame();
@@ -201,7 +202,12 @@ function connect(code, password = '') {
       renderBotProgress();
     }
     else if (m.type === 'error') {
-      actionPending = false; stopDiceMotion(true); cancelResourceMotion(true); toast(m.msg);
+      actionPending = false;
+      if (resultRestartPending) {
+        resultRestartPending = false;
+        if (resultOpen) { renderResultActions(); $('#resultRestart')?.focus({ preventScroll: true }); }
+      }
+      stopDiceMotion(true); cancelResourceMotion(true); toast(m.msg);
       if (/密码|不存在|已满/.test(m.msg)) { retryAllowed = false; connectionStatus('未连接', true); }
       if (/密码/.test(m.msg)) $('#passwordInput').focus();
     }
@@ -375,7 +381,6 @@ window.addEventListener('resize', resetBoardView);
 window.addEventListener('orientationchange', () => { needResizeFit = true; resetBoardView(); });
 function me() { return S && S.viewer >= 0 ? S.players[S.viewer] : null; }
 
-let winDismissed = false;
 let clockReceivedAt = performance.now();
 function renderDuration() {
   if (!S?.startedAt) return;
@@ -458,10 +463,9 @@ function render() {
   const spectating = !me();
   if ($('#game').classList.contains('spectating') !== spectating) needResizeFit = true;
   $('#game').classList.toggle('spectating', spectating);
-  if (S.winner == null) winDismissed = false;
   if (S.phase !== 'play' || S.viewer !== S.current || (!S.rolled && !S.roadBuildLeft)) pickMode = null;
   else if (pickMode && !S.legal?.[pickMode === 'road' ? 'road' : pickMode]?.length) pickMode = null;
-  renderHeader(); renderSidebar(); renderHand(); renderActionBar(); renderOfferBar(); renderModals(); drawBoard(); renderHint(); renderBuildConfirm(); renderTurnTimer();
+  renderHeader(); renderSidebar(); renderHand(); renderActionBar(); renderOfferBar(); renderModals(); renderResultScreen(); drawBoard(); renderHint(); renderBuildConfirm(); renderTurnTimer();
 }
 
 function activePlayer() { return S.phase === 'setup' ? S.legal?.setupPlayer ?? S.current : S.current; }
@@ -1077,7 +1081,11 @@ function renderActionBar() {
   hideBuildPreview();
   const bar = $('#actionbar'), m = me();
   if (S.phase === 'over') {
-    bar.innerHTML = `<span class="waitmsg">${esc(S.players[S.winner].name)} 赢得这座岛屿 · ${S.players[S.winner].vp} 分</span>${currentRoom?.isHost ? '<button class="btn primary" onclick="send({type:\'restart\'})">再来一局 →</button>' : ''}`;
+    const winner = S.players[S.winner];
+    const host = !!currentRoom?.isHost;
+    bar.innerHTML = `<span class="waitmsg">本局冠军 <b style="color:${esc(winner.color)}">${esc(winner.name)}</b> · ${winner.vp} 分</span>
+      ${hasFinalResult() ? '<button class="btn" id="resultOpenBtn" type="button" onclick="openResultScreen()">查看本局结算</button>' : ''}
+      ${host ? '<button class="btn primary" type="button" onclick="send({type:\'restart\'})">再来一局 →</button>' : '<span class="waitmsg">等待房主开始下一局</span>'}`;
     return;
   }
   if (S.phase === 'setup') {
@@ -1237,6 +1245,7 @@ function renderHint() {
   if(S.phase==='setup' && activePlayer()===S.viewer && S.map.hexes.length>37 && innerWidth<=620) h.textContent+=' · 可双指放大';
 }
 document.addEventListener('keydown', e => {
+  if (resultOpen) { handleResultKeydown(e); return; }
   if (e.key === 'Escape') { if (!['discard','steal'].includes(modalKind)) closeModal(); pendingBuild = null; pickMode = null; if (S) render(); }
   if (e.key === 'Tab' && !$('#modal').hidden) {
     const nodes = [...$('#modalCard').querySelectorAll('button:not(:disabled),input:not(:disabled),select:not(:disabled),a[href]')];
@@ -1527,18 +1536,207 @@ window.openTrade = () => {
   };
 };
 
+/* ---------- 本局结算排行榜 ---------- */
+function hasFinalResult() {
+  const result = S?.result;
+  return !!result && S.phase === 'over' && S.winner != null
+    && Array.isArray(result.ranking) && result.ranking.length === S.players.length
+    && result.ranking[0]?.player === S.winner;
+}
+
+function resultDuration(start, end) {
+  const seconds = Math.max(0, Math.floor(((end ?? start) - start) / 1000));
+  return `${String(Math.floor(seconds / 3600)).padStart(2, '0')}:${String(Math.floor(seconds / 60) % 60).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+function resultRankCounts(ranking) {
+  return ranking.reduce((counts, entry) => counts.set(entry.rank, (counts.get(entry.rank) || 0) + 1), new Map());
+}
+
+function resultRankMarkup(entry, tied) {
+  const tag = entry.rank === 1 ? '冠军' : tied ? '并列' : '';
+  return `<span class="result-rank"><span class="result-rank-no">${entry.rank}</span><span class="result-rank-tag">${tag}</span></span>`;
+}
+
+function renderResultBreakdown(entry) {
+  const parts = [['建筑', entry.breakdown.buildings], ['最长路', entry.breakdown.longestRoad], ['最大骑士团', entry.breakdown.largestArmy], ['胜利点卡', entry.breakdown.victoryPointCards]];
+  return `<span class="result-formula" title="建筑 = 城市×2 + 村庄；最长路、最大骑士团各 +2；胜利点卡每张 +1">${parts.map(([label, value], index) => `${index ? '<span class="result-plus" aria-hidden="true">+</span>' : ''}<span class="result-formula-item">${label} <b>${value}</b></span>`).join('')}</span>`;
+}
+
+function renderResultRanking() {
+  if (!hasFinalResult()) return;
+  const ranking = S.result.ranking;
+  const counts = resultRankCounts(ranking);
+  $('#resultRanking').innerHTML = ranking.map(entry => {
+    const p = S.players[entry.player];
+    if (!p) return '';
+    const me = S.viewer === entry.player;
+    const winner = entry.player === S.winner;
+    const tied = (counts.get(entry.rank) || 0) > 1;
+    const classes = ['result-row', winner ? 'is-champion' : '', me ? 'is-me' : ''].filter(Boolean).join(' ');
+    const bot = p.kind === 'bot' ? `<span class="result-ai">AI</span>${difficultyBadge(p)}` : '';
+    const stats = [
+      ['城市', entry.stats.cities, '座'], ['村庄', entry.stats.settlements, '座'], ['道路', entry.stats.roads, '条'],
+      ['最长道路', entry.stats.longestRoadLength, '段'], ['已出骑士', entry.stats.knightsPlayed, '张'], ['强盗行动', entry.stats.robberMoves, '次'],
+    ];
+    return `<article class="${classes}" data-result-player="${entry.player}" style="--player-color:${esc(p.color)}">
+      <button type="button" class="result-row-toggle" aria-expanded="false" aria-controls="resultDetail${entry.player}" onclick="toggleResultRow(${entry.player})">
+        ${resultRankMarkup(entry, tied)}
+        <span class="result-who"><span class="result-player-dot" aria-hidden="true"></span><span class="result-name">${esc(p.name)}</span>${me ? '<span class="you-tag">你</span>' : ''}${bot}</span>
+        ${renderResultBreakdown(entry)}
+        <span class="result-total"><span class="result-eq" aria-hidden="true">=</span><b>${entry.vp}</b><small>分</small></span>
+        <span class="result-chevron" aria-hidden="true"></span>
+      </button>
+      <div class="result-detail" id="resultDetail${entry.player}" hidden>
+        <div class="result-detail-grid">${stats.map(([label, value, unit]) => `<div class="result-stat"><span>${label}</span><strong>${value}</strong><small>${unit}</small></div>`).join('')}</div>
+      </div>
+    </article>`;
+  }).join('');
+  syncResultExpansion();
+}
+
+function renderResultHero() {
+  if (!hasFinalResult()) return;
+  const ranking = S.result.ranking;
+  const counts = resultRankCounts(ranking);
+  const winnerEntry = ranking.find(entry => entry.player === S.winner) || ranking[0];
+  const w = S.players[winnerEntry.player];
+  const mine = S.viewer >= 0 ? ranking.find(entry => entry.player === S.viewer) : null;
+  const personalTitle = mine ? (mine.rank === 1 ? '冠军' : counts.get(mine.rank) > 1 ? `并列第 ${mine.rank} 名` : `第 ${mine.rank} 名`) + ` · ${mine.vp} 分` : '观战中';
+  const personalNote = mine ? `本局目标 ${S.settings.targetVP} 分` : `本局共 ${S.players.length} 位玩家`;
+  const winnerTags = `${w.kind === 'bot' ? '<span class="result-ai">AI</span>' : ''}${S.viewer === w ? '<span class="you-tag">你</span>' : ''}`;
+  $('#resultMeta').textContent = `${MAP_NAMES[S.settings.mapSize] || '自定义地图'} · ${S.players.length} 位玩家 · ${resultDuration(S.startedAt, S.endedAt)} · 共 ${S.turn} 回合`;
+  $('#resultHero').innerHTML = `
+    <div class="result-crest" style="--champ-color:${esc(w.color)}" aria-hidden="true"><span>✦</span></div>
+    <div class="result-hero-copy">
+      <span class="eyebrow">本局冠军</span>
+      <h1 id="resultTitle"><span>${esc(w.name)}</span>${winnerTags}</h1>
+      <p class="result-score"><strong>${winnerEntry.vp}</strong><span>/ ${S.settings.targetVP} 分</span></p>
+    </div>
+    <div class="result-personal">
+      <span class="eyebrow">${mine ? '你的成绩' : '观战席'}</span>
+      <strong>${personalTitle}</strong>
+      <small>${personalNote}</small>
+    </div>`;
+}
+
+function renderResultActions() {
+  const host = !!currentRoom?.isHost;
+  const pending = resultRestartPending;
+  const hostAction = host
+    ? `<button type="button" class="btn primary" id="resultRestart" ${unavailable(pending ? '正在开始下一局，请稍候' : '')} onclick="restartFromResult()">${pending ? '正在开始…' : '再来一局 →'}</button>`
+    : '<span class="result-wait">等待房主开始下一局</span>';
+  $('#resultActions').innerHTML = `
+    <p class="result-action-note">${host ? '先看看这局怎么打下来的，准备好再开下一局。' : '本局告一段落，等房主准备下一局。'}</p>
+    <div class="result-action-buttons">
+      <button type="button" class="btn" id="resultViewBoard" onclick="closeResultScreen()">查看棋盘</button>
+      ${hostAction}
+    </div>`;
+}
+
+function renderResultContent() {
+  if (!hasFinalResult()) return;
+  renderResultHero();
+  renderResultRanking();
+  renderResultActions();
+}
+
+function renderResultScreen() {
+  if (!hasFinalResult()) {
+    if (resultOpen) hideResultScreen(false);
+    if (!S || S.winner == null) resultShownGameId = null;
+    return;
+  }
+  if (resultShownGameId !== S.id) {
+    resultShownGameId = S.id;
+    resultRestartPending = false;
+    resultExpandedPlayer = null;
+    openResultScreen();
+    return;
+  }
+  if (resultOpen) renderResultContent();
+}
+
+function openResultScreen() {
+  if (!hasFinalResult() || resultOpen) return;
+  if (!$('#modal').hidden) closeModal();
+  resultOpen = true;
+  resultExpandedPlayer = null;
+  renderResultContent();
+  $('#result').hidden = false;
+  $('#game').inert = true;
+  requestAnimationFrame(() => { if (resultOpen) $('#resultSheet').focus({ preventScroll: true }); });
+}
+
+function hideResultScreen(restoreFocus = true) {
+  const wasOpen = resultOpen;
+  resultOpen = false;
+  resultExpandedPlayer = null;
+  resultRestartPending = false;
+  $('#result').hidden = true;
+  $('#game').inert = false;
+  if (restoreFocus && wasOpen) {
+    requestAnimationFrame(() => {
+      if (resultOpen) return;
+      $('#resultOpenBtn')?.focus({ preventScroll: true });
+    });
+  } else if ($('#result').contains(document.activeElement)) document.activeElement.blur();
+}
+
+function syncResultExpansion() {
+  for (const row of $('#resultRanking').querySelectorAll('.result-row')) {
+    const expanded = Number(row.dataset.resultPlayer) === resultExpandedPlayer;
+    row.querySelector('.result-row-toggle')?.setAttribute('aria-expanded', String(expanded));
+    const detail = row.querySelector('.result-detail');
+    if (detail) detail.hidden = !expanded;
+  }
+}
+
+function toggleResultRow(player) {
+  resultExpandedPlayer = resultExpandedPlayer === player ? null : player;
+  syncResultExpansion();
+}
+
+function handleResultKeydown(e) {
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    hideResultScreen(true);
+    return;
+  }
+  if (e.key !== 'Tab') return;
+  const sheet = $('#resultSheet');
+  const root = $('#result');
+  const nodes = [...root.querySelectorAll('button:not([disabled]),a[href],[tabindex]:not([tabindex="-1"])')].filter(el => el.getClientRects().length > 0);
+  if (!nodes.length) return;
+  const first = nodes[0], last = nodes.at(-1), active = document.activeElement;
+  if (!root.contains(active) || active === sheet) {
+    e.preventDefault(); e.stopImmediatePropagation();
+    (e.shiftKey ? last : first).focus();
+  } else if (e.shiftKey && active === first) {
+    e.preventDefault(); e.stopImmediatePropagation(); last.focus();
+  } else if (!e.shiftKey && active === last) {
+    e.preventDefault(); e.stopImmediatePropagation(); nodes[0].focus();
+  }
+}
+
+function restartFromResult() {
+  if (!hasFinalResult() || !currentRoom?.isHost || resultRestartPending) return;
+  if (!send({ type: 'restart' })) return;
+  resultRestartPending = true;
+  renderResultActions();
+  $('#resultRestart')?.focus({ preventScroll: true });
+}
+
+window.openResultScreen = openResultScreen;
+window.closeResultScreen = () => hideResultScreen(true);
+window.toggleResultRow = toggleResultRow;
+window.restartFromResult = restartFromResult;
+
 function renderModals() {
   const m = me();
-  if (S.phase === 'over' && S.winner != null) {
-    if (modalKind !== 'win' && !winDismissed) {
-      modalKind = 'win';
-      const w = S.players[S.winner];
-      openModal(`<div class="win-overlay"><div style="font-size:44px">🏆</div><div class="big"><b style="color:${w.color}">${esc(w.name)}</b> 获胜！</div>
-        <div class="tip">${w.vp} / ${S.settings.targetVP} 分</div>
-        <div class="mbtns" style="justify-content:center">
-        ${currentRoom?.isHost ? '<button class="btn primary" onclick="send({type:\'restart\'});closeModal()">🔄 再来一局</button>' : ''}
-        <button class="btn" onclick="winDismissed=true;closeModal()">看棋盘</button></div></div>`, 'win');
-    }
+  if (S.phase === 'over') {
+    if (!$('#modal').hidden) closeModal();
     return;
   }
   if (S.stealFrom?.length && S.viewer === S.current) {
