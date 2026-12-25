@@ -176,6 +176,10 @@ try {
   assert.match(await run("$('#resultMeta').textContent"), /大地图 · 8 位玩家 · 00:24:00 · 共 37 回合/);
   assert.match(await run("$('#resultChampion').textContent"), /阿岚/);
   assert.match(await run("$('#resultHero').textContent.replace(/\\s+/g,' ')"), /本局冠军.*阿岚.*10.*\/ 10 分/);
+  assert.equal(await run("!!$('#resultHero .result-trophy')"), true, 'the central hexagon shows a trophy');
+  assert.equal(await run("!!$('#resultHero .result-crown')"), false, 'the old crown emblem is gone');
+  assert.equal(await run("(()=>{const a=$('.result-heading').getBoundingClientRect(),b=$('#resultScreenTitle').getBoundingClientRect();return Math.abs((a.top+a.bottom)/2-(b.top+b.bottom)/2)<=1.5})()"), true, 'the title is vertically centered inside the banner band');
+  assert.equal(await run("getComputedStyle($('.result-champion')).alignItems"), 'center', 'the champion legend is centered on one line');
   assert.match(await run("$('#resultPersonal').textContent.replace(/\\s+/g,' ')"), /你的成绩.*第 2 名 · 11 分.*本局目标 10 分/);
   assert.match(await run("$('.result-actions-inner').textContent.replace(/\\s+/g,' ')"), /返回大厅.*大地图.*查看棋盘.*再来一局/);
 
@@ -278,7 +282,7 @@ try {
   console.log(JSON.stringify({
     passed: true,
     featureChecks: [
-      'full-screen-settlement', 'wood-grain-background', 'champion-first-ranking', 'shared-ranks', 'score-breakdown', 'row-details',
+      'full-screen-settlement', 'wood-grain-background', 'trophy-emblem', 'centered-typography', 'champion-first-ranking', 'shared-ranks', 'score-breakdown', 'row-details',
       'dismiss-and-reopen', 'escape-focus-return', 'host-restart-pending', 'non-host-waiting', 'spectator-view',
       'mobile-390', 'mobile-320', 'landscape-844x390', 'next-game-close',
     ],

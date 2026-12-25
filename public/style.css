@@ -2314,11 +2314,14 @@ footer#actionbar {
 /* ---------- 本局结算排行榜 ---------- */
 #result.result-screen {
   --result-width:760px;
+  --result-display:'Noto Serif CJK SC','Source Han Serif SC','Songti SC','STSong','SimSun',Georgia,serif;
+  --result-text:'Noto Sans CJK SC','PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif;
   position:fixed;
   inset:0;
   z-index:50;
   overflow:hidden;
   color:#f8eacb;
+  font-family:var(--result-text);
   background:#2b170d;
   animation:resultFadeIn .22s ease-out;
 }
@@ -2392,9 +2395,13 @@ footer#actionbar {
 .result-heading {
   position:absolute;
   left:50%;
-  top:5%;
+  top:5.55%;
   z-index:2;
+  display:flex;
+  align-items:center;
+  justify-content:center;
   width:64%;
+  height:3.72%;
   transform:translateX(-50%);
   text-align:center;
   pointer-events:none;
@@ -2403,9 +2410,9 @@ footer#actionbar {
 .result-heading h1 {
   margin:0;
   color:#4d2c13;
-  font:600 clamp(16px,3.6cqw,31px)/1 var(--serif);
-  letter-spacing:.14em;
-  text-indent:.14em;
+  font:600 clamp(16px,3.6cqw,31px)/1 var(--result-display);
+  letter-spacing:.1em;
+  text-indent:.1em;
   text-shadow:0 1px 0 #fff3cb,0 -1px 0 #a16d32;
 }
 
@@ -2443,21 +2450,20 @@ footer#actionbar {
   width:19.5%;
   height:13.2%;
   transform:translateX(-50%);
-  color:#6c431b;
-  filter:drop-shadow(0 1px 0 #ffe9ba);
 }
 
-.result-crown {
-  width:clamp(22px,4.4cqw,40px);
+.result-trophy {
+  width:clamp(36px,12cqw,86px);
   height:auto;
-  opacity:.92;
+  overflow:visible;
+  filter:drop-shadow(0 2px 2px #3a1c0b9c);
 }
 
 .result-champion {
   position:absolute;
   left:16%;
   right:16%;
-  top:27.8%;
+  top:28.05%;
   display:flex;
   align-items:center;
   justify-content:center;
@@ -2471,10 +2477,11 @@ footer#actionbar {
 .result-champion-label {
   flex:none;
   color:#8d5d2a;
-  font-size:clamp(8px,1.25cqw,11px);
-  font-weight:700;
-  letter-spacing:.08em;
-  line-height:1.2;
+  font-family:var(--result-text);
+  font-size:clamp(9px,1.4cqw,12px);
+  font-weight:600;
+  letter-spacing:.1em;
+  line-height:1;
   text-shadow:0 1px 0 #fff2c8;
 }
 
@@ -2483,8 +2490,8 @@ footer#actionbar {
   max-width:54%;
   overflow:hidden;
   color:#3f2410;
-  font:600 clamp(15px,3.15cqw,29px)/1 var(--serif);
-  letter-spacing:.02em;
+  font:600 clamp(16px,3.3cqw,30px)/1 var(--result-display);
+  letter-spacing:.03em;
   text-overflow:ellipsis;
   text-shadow:0 1px 0 #fff2cd;
   white-space:nowrap;
@@ -2496,19 +2503,22 @@ footer#actionbar {
   align-items:baseline;
   gap:.2cqw;
   color:#704c21;
+  line-height:1;
   white-space:nowrap;
 }
 
 .result-champion-score strong {
   color:#654015;
-  font:700 clamp(17px,3.35cqw,31px)/1 var(--serif);
+  font:700 clamp(18px,3.5cqw,32px)/1 var(--result-display);
   font-variant-numeric:tabular-nums;
   text-shadow:0 1px 0 #fff2cd;
 }
 
 .result-champion-score small {
   color:#775327;
-  font-size:clamp(8px,1.4cqw,12px);
+  font-family:var(--result-text);
+  font-size:clamp(8.5px,1.35cqw,11.5px);
+  line-height:1;
 }
 
 .result-champion.is-long {
@@ -2600,7 +2610,7 @@ footer#actionbar {
 .result-rank-head h2 {
   margin:0;
   color:#4d2e14;
-  font:700 clamp(16px,2.75cqw,24px)/1.15 var(--serif);
+  font:700 clamp(16px,2.75cqw,24px)/1.15 var(--result-display);
   letter-spacing:.02em;
 }
 
@@ -2714,7 +2724,7 @@ footer#actionbar {
 .result-rank-no {
   display:block;
   color:#5b3a1b;
-  font:600 clamp(15px,2.3cqw,21px)/1 var(--serif);
+  font:600 clamp(15px,2.3cqw,21px)/1 var(--result-display);
   letter-spacing:-.03em;
   text-align:center;
   font-variant-numeric:tabular-nums;
@@ -2845,7 +2855,7 @@ footer#actionbar {
 
 .result-total b {
   color:#4f3214;
-  font:700 clamp(16px,2.55cqw,23px)/1 var(--serif);
+  font:700 clamp(16px,2.55cqw,23px)/1 var(--result-display);
   font-variant-numeric:tabular-nums;
 }
 
@@ -2918,7 +2928,7 @@ footer#actionbar {
 
 .result-stat strong {
   color:#463018;
-  font:600 clamp(14px,1.95cqw,18px)/1.2 var(--serif);
+  font:600 clamp(14px,1.95cqw,18px)/1.2 var(--result-display);
   font-variant-numeric:tabular-nums;
 }
 
@@ -3021,7 +3031,7 @@ footer#actionbar {
 }
 
 @container (max-width:360px) {
-  .result-heading { top:4.4%; }
+  .result-heading h1 { font-size:14.5px; }
 }
 
 @container (max-width:560px) {
