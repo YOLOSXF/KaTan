@@ -69,6 +69,37 @@
   <div id="diceStage" class="dice-stage" hidden aria-hidden="true"><div id="diceStageCard" class="dice-stage-card" data-phase="rolling"></div></div>
   <button id="mobileInfoBtn" class="mobile-info-btn" aria-expanded="false" aria-controls="side">玩家与动态 ↑</button>
 </div>
+<section id="result" class="result-screen" hidden>
+  <div class="result-sheet" id="resultSheet" role="dialog" aria-modal="true" aria-labelledby="resultScreenTitle" tabindex="-1">
+    <div class="result-stage">
+      <div class="result-panel">
+        <img class="result-panel-art" src="/assets/ui/settlement-panel.webp" width="1122" height="1402" alt="" draggable="false" decoding="async"/>
+        <header class="result-heading">
+          <h1 id="resultScreenTitle">本局结算</h1>
+        </header>
+        <section id="resultHero" class="result-hero" aria-label="本局冠军"></section>
+        <section id="resultPersonal" class="result-personal" aria-label="你的成绩或观战状态"></section>
+        <section class="result-rank-section" aria-labelledby="resultRankTitle">
+          <div class="result-rank-head">
+            <h2 id="resultRankTitle">本局排行榜</h2>
+            <span class="result-rank-help">点击玩家查看得分明细</span>
+          </div>
+          <p class="result-rank-note">冠军按获胜规则确定；其余玩家按最终分数排列，同分并列。</p>
+          <div id="resultRanking" class="result-ranking"></div>
+        </section>
+      </div>
+    </div>
+    <footer class="result-actions">
+      <div class="result-actions-inner">
+        <div class="result-actions-start">
+          <a class="result-lobby" href="/">返回大厅</a>
+          <span id="resultMeta" class="result-meta"></span>
+        </div>
+        <div id="resultActions" class="result-action-buttons"></div>
+      </div>
+    </footer>
+  </div>
+</section>
 <div id="modal" hidden><div class="modal-card" id="modalCard" role="dialog" aria-modal="true" aria-label="游戏操作" tabindex="-1"></div></div>
 <div id="offerDialog" hidden><div id="offerDialogTimer" class="turn-timer turn-timer--dialog" data-turn-timer role="timer" aria-live="off" hidden></div><div id="offerDialogCard" class="trade-proposal-card" role="dialog" aria-modal="true" aria-labelledby="offerDialogTitle" tabindex="-1"></div></div>
 <div id="offerBar" hidden role="status"></div><div id="buildCardPreview" class="build-card-preview" aria-hidden="true"><img alt="" draggable="false"/><div class="build-card-note"></div></div><div id="toasts" aria-live="polite"></div><div id="productionAnnounce" class="sr-only" aria-live="polite" aria-atomic="true"></div>

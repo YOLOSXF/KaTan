@@ -880,6 +880,45 @@ export function vpOf(g, p, withHidden = false) {
   if (g.army.holder === i) vp += 2;
   return vp;
 }
+// The winner is determined by the rules, not by sorting final scores. The rest
+// are ranked by final VP; equal scores share a rank.
+export function gameResult(g) {
+  if (g.phase !== 'over' || g.winner == null) return null;
+  const entries = g.players.map((p, i) => {
+    const cities = p.cities.length;
+    const settlements = p.settlements.length;
+    return {
+      player: i,
+      vp: vpOf(g, p, true),
+      breakdown: {
+        buildings: cities * 2 + settlements,
+        longestRoad: g.longest.holder === i ? 2 : 0,
+        largestArmy: g.army.holder === i ? 2 : 0,
+        victoryPointCards: p.dev.vp || 0,
+      },
+      stats: {
+        cities,
+        settlements,
+        roads: p.roads.length,
+        longestRoadLength: longestRoadFor(g, p),
+        knightsPlayed: p.knightsPlayed || 0,
+        robberMoves: p.robberMoves || 0,
+      },
+    };
+  });
+  const winner = entries[g.winner];
+  if (!winner) return null;
+  const rest = entries.filter(entry => entry.player !== g.winner)
+    .sort((a, b) => b.vp - a.vp || a.player - b.player);
+  const ranking = [{ ...winner, rank: 1 }];
+  let previous = null, previousRank = null;
+  for (const [index, entry] of rest.entries()) {
+    const rank = previous && entry.vp === previous.vp ? previousRank : index + 2;
+    ranking.push({ ...entry, rank });
+    previous = entry; previousRank = rank;
+  }
+  return { winner: g.winner, ranking };
+}
 function checkWin(g) {
   if (g.winner != null || g.phase !== 'play') return;
   const p = g.players[g.current];
@@ -1108,7 +1147,7 @@ export function serialize(g, viewerId) {
     if (g.roadBuildLeft) legal.freeRoads = g.roadBuildLeft;
   }
   return {
-    id: g.id, settings: g.settings, phase: g.phase, turn: g.turn, winner: g.winner,
+    id: g.id, settings: g.settings, phase: g.phase, turn: g.turn, winner: g.winner, result: gameResult(g),
     startedAt: g.startedAt, endedAt: g.endedAt, serverNow: Date.now(),
     timers: actionTimers(g),
     bank: g.bank,
