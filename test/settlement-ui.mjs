@@ -158,16 +158,23 @@ try {
 
   await run(`currentRoom={code:'TEST',isHost:true,mode:'multiplayer'};roomCode='TEST';S=${JSON.stringify(playerState)};showGame();render();`);
   await until("!$('#result').hidden && document.activeElement?.id==='resultSheet'");
+  await until("$('.result-panel-art').complete && $('.result-panel-art').naturalWidth===1122 && $('.result-panel-art').naturalHeight===1402");
+  assert.equal(await run("fetch('/assets/ui/settlement-panel.webp').then(r=>r.headers.get('content-type'))"), 'image/webp', 'the settlement panel artwork is served as WebP');
 
+  const panelBox = await run("(()=>{const r=$('.result-panel').getBoundingClientRect();return {top:r.top,bottom:r.bottom,left:r.left,right:r.right}})()");
+  assert.ok(panelBox.top >= 0 && panelBox.bottom <= 960 && panelBox.left >= 0 && panelBox.right <= 1440, 'the whole panel fits the desktop viewport');
   assert.equal(await run("$('#result').getAttribute('role')"), null, 'the full-screen section owns the layout, not a modal wrapper');
+  assert.equal(await run("$('#resultSheet').getAttribute('aria-labelledby')"), 'resultScreenTitle');
+  assert.equal(await run("$('#resultScreenTitle').textContent.trim()"), '本局结算');
   assert.equal(await run("$('#game').inert"), true, 'the frozen game is inert while the settlement page is open');
   assert.match(await run("$('#resultMeta').textContent"), /大地图 · 8 位玩家 · 00:24:00 · 共 37 回合/);
-  assert.ok((await run("$('#resultTitle').textContent")).includes('阿岚'));
-  assert.ok((await run("$('#resultHero .result-score').textContent")).includes('10'));
-  assert.match(await run("$('#resultHero .result-personal').textContent"), /你的成绩.*第 2 名 · 11 分/s);
+  assert.match(await run("$('#resultChampion').textContent"), /阿岚/);
+  assert.match(await run("$('#resultHero').textContent.replace(/\\s+/g,' ')"), /本局冠军.*阿岚.*10.*\/ 10 分/);
+  assert.match(await run("$('#resultPersonal').textContent.replace(/\\s+/g,' ')"), /你的成绩.*第 2 名 · 11 分.*本局目标 10 分/);
+  assert.match(await run("$('.result-actions-inner').textContent.replace(/\\s+/g,' ')"), /返回大厅.*大地图.*查看棋盘.*再来一局/);
 
   await run("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',bubbles:true,cancelable:true}))");
-  assert.match(await run("document.activeElement.textContent.trim()"), /返回大厅/, 'Tab starts at the first action inside the result dialog');
+  assert.equal(await run("document.activeElement === document.querySelector('#resultRanking .result-row-toggle')"), true, 'Tab starts at the first ranking row');
   await run("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',shiftKey:true,bubbles:true,cancelable:true}))");
   assert.equal(await run("document.activeElement?.id"), 'resultRestart', 'Shift+Tab wraps to the last action without escaping the dialog');
   await run("$('#resultSheet').focus()");
@@ -212,8 +219,8 @@ try {
   await run("send=window.__originalSend;delete window.__originalSend;");
   await run("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))");
   await until("$('#result').hidden");
-  await pause(80);
-  assert.equal(await run("document.activeElement?.id"), 'resultOpenBtn', 'Escape closes the settlement page');
+  await until("document.activeElement?.id==='resultOpenBtn'");
+  assert.equal(await run("document.activeElement?.id"), 'resultOpenBtn', 'Escape closes the settlement page and returns focus');
 
   await run("currentRoom={...currentRoom,isHost:false};$('#resultOpenBtn').click()");
   await until("!$('#result').hidden");
@@ -224,8 +231,9 @@ try {
 
   await run('resultExpandedPlayer=null;syncResultExpansion()');
   await viewport(390, 844, true);
-  await run("$('.result-scroll').scrollTop=0");
+  await run("$('.result-stage').scrollTop=0");
   assert.equal(await run("document.documentElement.scrollWidth<=innerWidth && document.body.scrollWidth<=innerWidth"), true, 'mobile settlement has no horizontal page overflow');
+  assert.equal(await run("(()=>{const r=$('.result-panel').getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight})()"), true, 'the whole panel fits a portrait phone viewport');
   assert.equal(await run("[...$('#resultRanking').querySelectorAll('.result-row')].every(row=>{const r=row.getBoundingClientRect();return r.left>=-1&&r.right<=innerWidth+1})"), true, 'every ranking row fits a phone viewport');
   const mobileButtons = await run("(()=>{const a=$('#resultViewBoard').getBoundingClientRect(),b=$('#resultRestart').getBoundingClientRect();return a.bottom<=innerHeight&&b.bottom<=innerHeight&&a.left>=0&&b.right<=innerWidth})()");
   assert.equal(mobileButtons, true, 'both actions stay visible at the bottom on mobile');
@@ -235,13 +243,13 @@ try {
   await run("document.querySelector('.result-row[data-result-player=\"0\"] .result-row-toggle').click()");
 
   await viewport(320, 568, true);
-  await run("$('.result-scroll').scrollTop=0");
+  await run("$('.result-stage').scrollTop=0");
   assert.equal(await run("document.documentElement.scrollWidth<=innerWidth && document.body.scrollWidth<=innerWidth"), true, '320px settlement has no horizontal overflow');
   assert.equal(await run("[...$('#resultRanking').querySelectorAll('.result-row')].every(row=>row.getBoundingClientRect().right<=innerWidth+1)"), true);
   await screenshot('settlement-320');
 
   await viewport(844, 390, true);
-  await run("$('.result-scroll').scrollTop=0");
+  await run("$('.result-stage').scrollTop=0");
   assert.equal(await run("document.documentElement.scrollWidth<=innerWidth && document.body.scrollWidth<=innerWidth"), true, 'landscape settlement has no horizontal overflow');
   const landscapeActions = await run("(()=>{const a=$('#resultViewBoard').getBoundingClientRect(),b=$('#resultRestart').getBoundingClientRect();return a.bottom<=innerHeight&&b.bottom<=innerHeight})()");
   assert.equal(landscapeActions, true, 'actions remain reachable in a short landscape viewport');
@@ -253,7 +261,7 @@ try {
 
   await run(`S=${JSON.stringify(spectatorState)};resultShownGameId=null;render();`);
   await until("!$('#result').hidden");
-  assert.match(await run("$('#resultHero .result-personal').textContent"), /观战席.*观战中/s);
+  assert.match((await run("$('#resultPersonal').textContent")).replace(/\\s+/g,' '), /观战席.*观战中.*本局共 8 位玩家/s);
   assert.equal(await run("document.querySelectorAll('#resultRanking .is-me').length"), 0);
 
   await run(`S=${JSON.stringify(liveState)};resultShownGameId=null;render();`);

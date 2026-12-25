@@ -1537,6 +1537,8 @@ window.openTrade = () => {
 };
 
 /* ---------- 本局结算排行榜 ---------- */
+const RESULT_CROWN_SVG = '<svg class="result-crown" viewBox="0 0 64 48" aria-hidden="true" focusable="false"><path d="M5 37 2 12l17 12L32 3l13 21 17-12-3 25H5Zm2 6h50v5H7v-5Z" fill="currentColor"/></svg>';
+
 function hasFinalResult() {
   const result = S?.result;
   return !!result && S.phase === 'over' && S.winner != null
@@ -1555,7 +1557,7 @@ function resultRankCounts(ranking) {
 
 function resultRankMarkup(entry, tied) {
   const tag = entry.rank === 1 ? '冠军' : tied ? '并列' : '';
-  return `<span class="result-rank"><span class="result-rank-no">${entry.rank}</span><span class="result-rank-tag">${tag}</span></span>`;
+  return `<span class="result-rank"><span class="result-rank-no">${String(entry.rank).padStart(2, '0')}</span><span class="result-rank-tag">${tag}</span></span>`;
 }
 
 function renderResultBreakdown(entry) {
@@ -1595,29 +1597,36 @@ function renderResultRanking() {
   syncResultExpansion();
 }
 
+function renderResultMeta() {
+  if (!hasFinalResult()) return;
+  $('#resultMeta').textContent = `${MAP_NAMES[S.settings.mapSize] || '自定义地图'} · ${S.players.length} 位玩家 · ${resultDuration(S.startedAt, S.endedAt)} · 共 ${S.turn} 回合`;
+}
+
 function renderResultHero() {
   if (!hasFinalResult()) return;
   const ranking = S.result.ranking;
-  const counts = resultRankCounts(ranking);
   const winnerEntry = ranking.find(entry => entry.player === S.winner) || ranking[0];
   const w = S.players[winnerEntry.player];
-  const mine = S.viewer >= 0 ? ranking.find(entry => entry.player === S.viewer) : null;
-  const personalTitle = mine ? (mine.rank === 1 ? '冠军' : counts.get(mine.rank) > 1 ? `并列第 ${mine.rank} 名` : `第 ${mine.rank} 名`) + ` · ${mine.vp} 分` : '观战中';
-  const personalNote = mine ? `本局目标 ${S.settings.targetVP} 分` : `本局共 ${S.players.length} 位玩家`;
-  const winnerTags = `${w.kind === 'bot' ? '<span class="result-ai">AI</span>' : ''}${S.viewer === w ? '<span class="you-tag">你</span>' : ''}`;
-  $('#resultMeta').textContent = `${MAP_NAMES[S.settings.mapSize] || '自定义地图'} · ${S.players.length} 位玩家 · ${resultDuration(S.startedAt, S.endedAt)} · 共 ${S.turn} 回合`;
   $('#resultHero').innerHTML = `
-    <div class="result-crest" style="--champ-color:${esc(w.color)}" aria-hidden="true"><span>✦</span></div>
-    <div class="result-hero-copy">
-      <span class="eyebrow">本局冠军</span>
-      <h1 id="resultTitle"><span>${esc(w.name)}</span>${winnerTags}</h1>
-      <p class="result-score"><strong>${winnerEntry.vp}</strong><span>/ ${S.settings.targetVP} 分</span></p>
-    </div>
-    <div class="result-personal">
-      <span class="eyebrow">${mine ? '你的成绩' : '观战席'}</span>
-      <strong>${personalTitle}</strong>
-      <small>${personalNote}</small>
+    <div class="result-crest" style="--champ-color:${esc(w.color)}" aria-hidden="true">${RESULT_CROWN_SVG}</div>
+    <div class="result-champion${w.name.length > 6 ? ' is-long' : ''}">
+      <span class="result-champion-label">本局冠军</span>
+      <strong id="resultChampion" class="result-champion-name" title="${esc(w.name)}">${esc(w.name)}</strong>
+      <span class="result-champion-score"><strong>${winnerEntry.vp}</strong><small>/ ${S.settings.targetVP} 分</small></span>
     </div>`;
+}
+
+function renderResultPersonal() {
+  if (!hasFinalResult()) return;
+  const ranking = S.result.ranking;
+  const counts = resultRankCounts(ranking);
+  const mine = S.viewer >= 0 ? ranking.find(entry => entry.player === S.viewer) : null;
+  if (mine) {
+    const rankLabel = mine.rank === 1 ? '冠军' : counts.get(mine.rank) > 1 ? `并列第 ${mine.rank} 名` : `第 ${mine.rank} 名`;
+    $('#resultPersonal').innerHTML = `<span class="result-personal-label">你的成绩</span><strong class="result-personal-value">${rankLabel} · ${mine.vp} 分</strong><span class="result-personal-note">本局目标 ${S.settings.targetVP} 分</span>`;
+  } else {
+    $('#resultPersonal').innerHTML = `<span class="result-personal-label">观战席</span><strong class="result-personal-value">观战中</strong><span class="result-personal-note">本局共 ${S.players.length} 位玩家</span>`;
+  }
 }
 
 function renderResultActions() {
@@ -1627,16 +1636,15 @@ function renderResultActions() {
     ? `<button type="button" class="btn primary" id="resultRestart" ${unavailable(pending ? '正在开始下一局，请稍候' : '')} onclick="restartFromResult()">${pending ? '正在开始…' : '再来一局 →'}</button>`
     : '<span class="result-wait">等待房主开始下一局</span>';
   $('#resultActions').innerHTML = `
-    <p class="result-action-note">${host ? '先看看这局怎么打下来的，准备好再开下一局。' : '本局告一段落，等房主准备下一局。'}</p>
-    <div class="result-action-buttons">
-      <button type="button" class="btn" id="resultViewBoard" onclick="closeResultScreen()">查看棋盘</button>
-      ${hostAction}
-    </div>`;
+    <button type="button" class="btn" id="resultViewBoard" onclick="closeResultScreen()">查看棋盘</button>
+    ${hostAction}`;
 }
 
 function renderResultContent() {
   if (!hasFinalResult()) return;
+  renderResultMeta();
   renderResultHero();
+  renderResultPersonal();
   renderResultRanking();
   renderResultActions();
 }
